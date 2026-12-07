@@ -55,7 +55,5 @@ def apply_stat_changes(char: Character, changes: dict) -> None:
 def apply_npc_changes(npc: NPC, changes: dict) -> None:
     """Write engine npc_changes back onto the NPC model."""
     for stat, new_val in changes.items():
-        if stat == "relation_label":
-            npc.relation_label = new_val
-        elif hasattr(npc, stat):
+        if hasattr(npc, stat):
             setattr(npc, stat, new_val)

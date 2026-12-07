@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "../components/Header";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
-import { relationTone, type ChipTone } from "@/lib/relationTone";
 
 type Gender = "Male" | "Female" | string;
 
@@ -16,7 +15,6 @@ type NPC = {
   last_name: string;
   gender: Gender;
   role: string;
-  relation_label: string;
   is_significant: boolean;
   avatar_url?: string | null;
 };
@@ -101,7 +99,6 @@ function getFullName(npc: NPC): string {
 
 function SocialCard({ npc, tone }: { npc: NPC; tone: SectionTone }) {
   const accent = genderColor(npc.gender);
-  const relation = relationTone(npc.relation_label || "Neutral");
 
   return (
     <div
@@ -151,17 +148,6 @@ function SocialCard({ npc, tone }: { npc: NPC; tone: SectionTone }) {
               </span>
             </div>
           </div>
-
-          <span
-            className="shrink-0 rounded-xl px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
-            style={{
-              background: relation.bg,
-              border: `1px solid ${relation.border}`,
-              color: relation.color,
-            }}
-          >
-            {npc.relation_label || "Neutral"}
-          </span>
         </div>
       </div>
     </div>

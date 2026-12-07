@@ -12,14 +12,14 @@ from SelfyAPI.services.npc_spawn_config import get_spawn_config
 
 
 
-async def spawn_extended(char: Character, session: SessionDep):
+async def spawn_extended(char: Character, session: SessionDep, commit: bool = True):
     cfg = await get_spawn_config()
     aunt_cfg = cfg.get("nosy_aunt", {"min_age": 25, "max_age": 40})
 
     archetypes = [
-        {"role": NPCRole.RIVAL_COUSIN, "resentment": 30, "temperament": 20, "affection": -10,
+        {"role": NPCRole.RIVAL_COUSIN, "resentment": 70, "temperament": 30, "affection": 35,
          "age": random.randint(char.age - 1, char.age + 1), "gender": char.gender, "is_significant": True},
-        {"role": NPCRole.NOSY_AUNT, "affection": -20, "respect": 10,
+        {"role": NPCRole.NOSY_AUNT, "affection": 30, "respect": 60,
          "age": random.randint(aunt_cfg["min_age"], aunt_cfg["max_age"]), "gender": "Female", "is_significant": True},
     ]
 
@@ -32,10 +32,11 @@ async def spawn_extended(char: Character, session: SessionDep):
         archetype["gender"] = Gender(archetype["gender"])
         session.add(NPC(first_name=first_name, last_name=last_name, char_id=char.id, **archetype))
 
-    session.commit()
+    if commit:
+        session.commit()
 
 
-async def spawn_school_cohort(char: Character, session: SessionDep, num_kids: int):
+async def spawn_school_cohort(char: Character, session: SessionDep, num_kids: int, commit: bool = True):
     from SelfyAPI.services.engine import client as engine
 
     cfg = await get_spawn_config()
@@ -93,10 +94,11 @@ async def spawn_school_cohort(char: Character, session: SessionDep, num_kids: in
             npc.avatar_url = result["avatar_url"]
         session.add(npc)
 
-    session.commit()
+    if commit:
+        session.commit()
 
 
-def purge_npcs(char: Character, session: SessionDep):
+def purge_npcs(char: Character, session: SessionDep, commit: bool = True):
     query = select(NPC).where(
         NPC.char_id == char.id,
         NPC.role.in_([NPCRole.CLASSMATE, NPCRole.TEACHER]),
@@ -104,5 +106,5 @@ def purge_npcs(char: Character, session: SessionDep):
     )
     for npc in session.exec(query).all():
         session.delete(npc)
-    session.commit()
-
+    if commit:
+        session.commit()

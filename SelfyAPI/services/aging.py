@@ -74,11 +74,13 @@ async def process_avatar_aging(snapshot, session, redis, bg_tasks, log_memory):
 async def _handle_lifecycle(event: dict, char: Character, session):
     t = event["type"]
     if t == "spawn_school_cohort":
-        await spawn_school_cohort(char, session, event.get("num", 15))
+        # commit=False — lifecycle runs as one atomic unit; age_up commits at the end
+        await spawn_school_cohort(char, session, event.get("num", 15), commit=False)
     elif t == "spawn_extended":
-        await spawn_extended(char, session)
+        await spawn_extended(char, session, commit=False)
     elif t == "purge_npcs":
-        purge_npcs(char, session)
+        # commit=False — don't eagerly commit purge; spawn must succeed first
+        purge_npcs(char, session, commit=False)
 
 
 @subscribe_age_up(priority=20, wave=2)

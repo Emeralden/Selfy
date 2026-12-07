@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
-import { relationTone, type ChipTone } from "@/lib/relationTone";
 
 type Gender = "Male" | "Female" | string;
 
@@ -17,7 +16,6 @@ type NPC = {
   age: number;
   gender: Gender;
   role: string;
-  relation_label: string;
   is_significant: boolean;
   avatar_url?: string | null;
 };
@@ -35,7 +33,6 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
   sectionGlow: string;
 }) {
   const accent   = genderColor(npc.gender);
-  const relation = relationTone(npc.relation_label || "Neutral");
 
   return (
     <div
@@ -78,14 +75,6 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
               <span className="text-[10px] font-semibold text-slate-400">Age {npc.age}</span>
             </div>
           </div>
-
-          {/* Relation label chip */}
-          <span
-            className="shrink-0 rounded-xl px-2.5 py-1 text-[10px] font-black uppercase tracking-wide"
-            style={{ background: relation.bg, border: `1px solid ${relation.border}`, color: relation.color }}
-          >
-            {npc.relation_label || "Neutral"}
-          </span>
         </div>
       </div>
     </div>

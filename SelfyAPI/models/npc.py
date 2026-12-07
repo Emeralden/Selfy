@@ -13,8 +13,8 @@ class NPCRole(str, Enum):
     MOTHER = "Mother"
     CLASSMATE = "Classmate"
     TEACHER = "Teacher"
-    RIVAL_COUSIN = "Rival_Cousin"
-    NOSY_AUNT = "Nosy_Aunt"
+    COUSIN = "Rival_Cousin"
+    AUNT = "Nosy_Aunt"
 
 
 class NPC(SQLModel, table=True):
@@ -39,8 +39,6 @@ class NPC(SQLModel, table=True):
     affection: int = Field(default=50)
     trust: int = Field(default=50)
     respect: int = Field(default=50)
-
-    relation_label: str = Field(default="Neutral")
 
     is_significant: bool = Field(default=False)
 
