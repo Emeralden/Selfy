@@ -10,6 +10,7 @@ psycopg2-binary
 psycopg[binary]
 asyncpg
 upstash-redis
+redis
 google-genai
 httpx
 alembic

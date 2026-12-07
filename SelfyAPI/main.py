@@ -37,7 +37,7 @@ app.add_middleware(
     allow_origins=[
         "https://selfy-web.vercel.app",
     ],
-    allow_origin_regex=r"https://selfy-web.*\.vercel\.app|http://localhost:\d+",
+    allow_origin_regex=r"https://selfy-.*\.vercel\.app|http://localhost:\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

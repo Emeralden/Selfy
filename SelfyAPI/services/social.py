@@ -17,9 +17,9 @@ async def spawn_extended(char: Character, session: SessionDep, commit: bool = Tr
     aunt_cfg = cfg.get("nosy_aunt", {"min_age": 25, "max_age": 40})
 
     archetypes = [
-        {"role": NPCRole.RIVAL_COUSIN, "resentment": 70, "temperament": 30, "affection": 35,
+        {"role": NPCRole.COUSIN, "resentment": 70, "temperament": 30, "affection": 35,
          "age": random.randint(char.age - 1, char.age + 1), "gender": char.gender, "is_significant": True},
-        {"role": NPCRole.NOSY_AUNT, "affection": 30, "respect": 60,
+        {"role": NPCRole.AUNT, "affection": 30, "respect": 60,
          "age": random.randint(aunt_cfg["min_age"], aunt_cfg["max_age"]), "gender": "Female", "is_significant": True},
     ]
 

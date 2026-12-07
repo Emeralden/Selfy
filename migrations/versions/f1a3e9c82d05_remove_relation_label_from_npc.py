@@ -1,7 +1,7 @@
 """Remove relation_label from npc model
 
 Revision ID: f1a3e9c82d05
-Revises: ae6d5246b0bb
+Revises: acb69f1693cc
 Create Date: 2026-10-29 18:36:00.000000
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'f1a3e9c82d05'
-down_revision: Union[str, Sequence[str], None] = 'ae6d5246b0bb'
+down_revision: Union[str, Sequence[str], None] = 'acb69f1693cc'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
