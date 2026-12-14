@@ -41,6 +41,7 @@ async def process_scripted_events(snapshot, session, redis, bg_tasks, log_memory
 
     event = {
         "id":        raw_event["id"],
+        "source":    "scripted",
         "version":   "1.0",
         "text_base": raw_event.get("text", ""),
         "title":     raw_event.get("title", ""),
@@ -68,16 +69,20 @@ async def process_random_events(snapshot, session, redis, bg_tasks, log_memory):
 
     event = {
         "id":        raw_event["id"],
+        "source":    "ambient",
         "version":   "1.0",
         "text_base": raw_event.get("text", ""),
-        "title":     raw_event.get("id", ""),
+        "title":     raw_event.get("title") or raw_event["id"],
         "choices":   raw_event.get("choices", []),
         "tone":      raw_event.get("tone", "neutral"),
         "icon":      raw_event.get("icon", "auto_awesome"),
     }
     await enrich_event(event, event["tone"], redis, bg_tasks)
+    seen_tag = raw_event.get("seen_tag")
 
     def apply(char):
+        if seen_tag and seen_tag not in (char.tags or []):
+            char.tags = list(char.tags or []) + [seen_tag]
         log_memory(event["text_base"])
         return event
 

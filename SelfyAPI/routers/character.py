@@ -5,10 +5,12 @@ from fastapi import APIRouter, HTTPException
 from sqlmodel import col, select
 
 from SelfyAPI.models.npc import NPC
+from SelfyAPI.services.social import _collect_cohort_exclusions, _redis_sadd, assign_batch_avatars
 
 from ..dependencies import SessionDep, UserDep
 from ..models.character import Character
 from ..models.event import LifeEvent
+from ..schemas.character import CharacterRead
 from ..schemas.event import LifeEventRead
 from .finance import get_net_worth
 
@@ -135,11 +137,12 @@ async def delete_character(char_id: uuid.UUID, session: SessionDep, user: UserDe
 
 # ── Parameterised routes ───────────────────────────────────────────────────────
 
-@router.get("/{char_id}", response_model=Character)
+@router.get("/{char_id}", response_model=CharacterRead)
 async def get_char(char_id: uuid.UUID, session: SessionDep):
     char = session.get(Character, char_id)
     if not char:
         raise HTTPException(status_code=404, detail="Character not found.")
+    _ = (char.investments, char.assets, char.debts)
     return char
 
 
@@ -168,8 +171,20 @@ async def get_events(char_id: uuid.UUID, session: SessionDep):
 
 @router.get("/{char_id}/npcs", response_model=List[NPC])
 async def get_npcs(char_id: uuid.UUID, session: SessionDep):
-    query = select(NPC).where(NPC.char_id == char_id)
+    query = (
+        select(NPC)
+        .where(NPC.char_id == char_id)
+        .order_by(col(NPC.first_name), col(NPC.last_name), col(NPC.id))
+    )
     family = session.exec(query).all()
+    missing = [n for n in family if not n.avatar_url]
+    if missing:
+        char = session.get(Character, char_id)
+        if char:
+            _, _, exclude_combos = await _collect_cohort_exclusions(char, session)
+            new_combos = await assign_batch_avatars(char, missing, exclude_combos, session)
+            await _redis_sadd(f"used_avatars:{char.id}", new_combos)
+            session.commit()
     return family
 
 
@@ -177,4 +192,6 @@ async def get_npcs(char_id: uuid.UUID, session: SessionDep):
 async def get_npc(char_id: uuid.UUID, npc_id: uuid.UUID, session: SessionDep):
     query = select(NPC).where(NPC.char_id == char_id, NPC.id == npc_id)
     npc = session.exec(query).first()
+    if not npc:
+        raise HTTPException(status_code=404, detail="NPC not found.")
     return npc

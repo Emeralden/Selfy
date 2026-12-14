@@ -1,34 +1,36 @@
 import uuid
 
+from SelfyAPI.dependencies import SessionDep
+from SelfyAPI.models.character import Stage
 from SelfyAPI.routers.actions import make_action_router
 from SelfyAPI.routers.utils import get_char_or_404
-from SelfyAPI.services.qualification import tier_to_college, rank_to_tier, compute_rank
+from SelfyAPI.services.engine import client as engine
+from SelfyAPI.services.qualification import has_romantic_history
 
 router = make_action_router("university", "university")
 
 
 @router.get("/{char_id}/standing")
-def get_standing(char_id: uuid.UUID, session):
-    """Return CGPA + college standing — replaces frontend getCGPA()."""
-    from SelfyAPI.dependencies import SessionDep  # noqa: avoid circular
+async def get_standing(char_id: uuid.UUID, session: SessionDep):
+    """Return CGPA + locked college standing computed by selfy-engine."""
     char = get_char_or_404(session, char_id)
-    grades = char.grades or 50
+    res = await engine.resolve("academics.standing", {
+        "grades":          char.grades or 50,
+        "discipline":      char.discipline or 50,
+        "karma":           char.karma or 50,
+        "had_romance":     has_romantic_history(char, session),
+        "university_tier": char.university_tier,
+    })
 
-    # `level` uses the canonical vocabulary from lib/levelColors.ts
-    if grades >= 90:   cgpa, label, level = "9.5+",     "Topper 🏆",       "elite"
-    elif grades >= 80: cgpa, label, level = "8.5–9.4",  "Distinction ✅",  "strong"
-    elif grades >= 65: cgpa, label, level = "7.5–8.4",  "First Class 📘",  "good"
-    elif grades >= 50: cgpa, label, level = "6.5–7.4",  "Pass Class 📋",   "average"
-    elif grades >= 35: cgpa, label, level = "5.0–6.4",  "Borderline ⚠️", "below"
-    else:              cgpa, label, level = "< 5.0",    "Detained 💀",     "critical"
-
-    rank  = compute_rank(grades, char.discipline or 50)
-    tier  = rank_to_tier(rank, char.karma or 50)
+    if res.get("tier_was_computed") and char.stage == Stage.UNIVERSITY:
+        char.university_tier = res["tier"]
+        session.add(char)
+        session.commit()
 
     return {
-        "cgpa":    cgpa,
-        "label":   label,
-        "level":   level,
-        "college": tier_to_college(tier),
-        "tier":    tier,
+        "cgpa":    res["cgpa"],
+        "label":   res["label"],
+        "level":   res["level"],
+        "college": res["college"],
+        "tier":    res["tier"],
     }

@@ -1,44 +1,51 @@
 import uuid
 
+from fastapi import BackgroundTasks, HTTPException
+
+from SelfyAPI.constants import DROP_YEAR_TAG, RESULT_PENDING_TAG
 from SelfyAPI.dependencies import SessionDep
+from SelfyAPI.models.event import LifeEvent
 from SelfyAPI.routers.actions import make_action_router
-from SelfyAPI.routers.utils import get_char_or_404, remove_tag
-from SelfyAPI.constants import COACHING_TAG
-from SelfyAPI.services.qualification import compute_rank, rank_to_label, rank_to_tier, tier_to_college
+from SelfyAPI.routers.utils import get_char_or_404
+from SelfyAPI.services.director import embed_and_save
+from SelfyAPI.services.engine import client as engine
+from SelfyAPI.services.qualification import has_romantic_history
+from SelfyAPI.services.result_day import decide_result
 
 router = make_action_router("exam-prep", "exam")
 
 
-@router.delete("/{char_id}/coaching")
-async def leave_coaching(char_id: uuid.UUID, session: SessionDep):
-    """Remove the Coaching tag — player dropped out of coaching."""
-    char = get_char_or_404(session, char_id)
-    remove_tag(char, session, COACHING_TAG, missing_detail="Not currently enrolled in coaching.")
-    return {"ok": True}
-
-
 @router.get("/{char_id}/rank")
-def get_rank(char_id: uuid.UUID, session: SessionDep):
-    """Return AIR projection + stress data — replaces frontend getAIR()."""
+async def get_rank(char_id: uuid.UUID, session: SessionDep):
+    """Return AIR projection + stress data computed by selfy-engine."""
     char = get_char_or_404(session, char_id)
-    rank  = compute_rank(char.grades or 50, char.discipline or 50)
-    tier  = rank_to_tier(rank, char.karma or 50)
-    label = rank_to_label(rank)
+    tags = char.tags or []
+    return await engine.resolve("academics.rank", {
+        "grades":          char.grades or 50,
+        "discipline":      char.discipline or 50,
+        "karma":           char.karma or 50,
+        "had_romance":     has_romantic_history(char, session),
+        "university_tier": char.university_tier,
+        "result_pending":  RESULT_PENDING_TAG in tags,
+        "drop_year_used":  DROP_YEAR_TAG in tags,
+    })
 
-    # `level` uses the canonical vocabulary from lib/levelColors.ts
-    if rank < 1000:    air, stress, level = "< 1,000",    20, "elite"
-    elif rank < 5000:  air, stress, level = "< 5,000",    40, "strong"
-    elif rank < 20000: air, stress, level = "< 20,000",   60, "average"
-    elif rank < 60000: air, stress, level = "< 60,000",   75, "below"
-    elif rank < 150000:air, stress, level = "< 1,50,000", 90, "poor"
-    else:              air, stress, level = "Undetermined",100,"critical"
 
-    return {
-        "rank":    rank,
-        "air":     air,
-        "label":   label,
-        "tier":    tier,
-        "stress":  stress,
-        "level":   level,
-        "college": tier_to_college(tier),
-    }
+@router.post("/{char_id}/result-choice")
+async def result_choice(char_id: uuid.UUID, choice: str, session: SessionDep, bg_tasks: BackgroundTasks):
+    """Result Day decision for a Mid/Low seat: choice = 'accept' | 'drop'."""
+    char = get_char_or_404(session, char_id)
+    if choice not in ("accept", "drop"):
+        raise HTTPException(status_code=400, detail="choice must be 'accept' or 'drop'.")
+    if RESULT_PENDING_TAG not in (char.tags or []):
+        raise HTTPException(status_code=400, detail="No Result Day decision pending.")
+
+    def log_memory(text: str):
+        evt = LifeEvent(char_id=char.id, age=char.age, text=text)
+        session.add(evt)
+        bg_tasks.add_task(embed_and_save, evt.id)
+
+    result = await decide_result(char, session, choice, log_memory)
+    session.add(char)
+    session.commit()
+    return result

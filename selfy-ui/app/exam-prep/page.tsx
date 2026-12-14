@@ -1,18 +1,18 @@
 "use client";
 import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Header from "../components/Header";
 import ChoicePicker from "../components/ChoicePicker";
+import CohortPills from "../components/CohortPills";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 import { apiClient } from "@/lib/apiClient";
 import { THEME_MAP, DEFAULT_THEME } from "@/lib/themeMap";
-import { TAGS } from "@/lib/tags";
 import { levelColor } from "@/lib/levelColors";
+import { usePopupStore } from "../store/usePopupStore";
 
 export default function ExamPrepPage() {
-  const charId      = useCharacterStore((s) => s.charId) ?? "";
-  const queryClient = useQueryClient();
+  const charId = useCharacterStore((s) => s.charId) ?? "";
 
   // ── Character ──────────────────────────────────────────────────────────────
   const { data: character, isLoading } = useQuery({
@@ -44,13 +44,17 @@ export default function ExamPrepPage() {
       extraInvalidate: [["exam-actions", charId]],
     });
 
-  // ── Leave coaching (DELETE — not an action, stays as useMutation) ─────────
-  const leaveCoachingMutation = useMutation({
-    mutationFn: async () =>
-      (await apiClient.delete(`/exam-prep/${charId}/coaching`)).data,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["character", charId] });
-      queryClient.invalidateQueries({ queryKey: ["exam-actions", charId] });
+  // ── Result Day decision (Mid/Low seat: accept or take the one Drop Year) ──
+  const queryClient = useQueryClient();
+  const showPopup = usePopupStore((s) => s.showPopup);
+  const resultMutation = useMutation<{ title: string; body: string }, Error, "accept" | "drop">({
+    mutationFn: async (choice) =>
+      (await apiClient.post(`/exam-prep/${charId}/result-choice`, null, { params: { choice } })).data,
+    onSuccess: (data) => {
+      showPopup(data.body, data.title, "grading");
+      for (const key of ["character", "exam-rank", "exam-actions"]) {
+        queryClient.invalidateQueries({ queryKey: [key, charId] });
+      }
     },
   });
 
@@ -65,8 +69,6 @@ export default function ExamPrepPage() {
   // Fallback: if rankData not yet loaded, show neutral state
   const airData = rankData ?? { air: "...", label: "Calculating...", level: "" as string, stress: 0 };
   const airColor = levelColor(airData.level);
-
-  const hasCoaching = character.tags?.includes(TAGS.COACHING);
 
   return (
     <>
@@ -201,50 +203,36 @@ export default function ExamPrepPage() {
             </div>
           </div>
 
-          {/* ── Coaching Center Card ── */}
-          {hasCoaching ? (
-            <div
-              className="relative overflow-hidden rounded-3xl px-5 py-6"
-              style={{
-                background: "linear-gradient(135deg, #fff7ed 0%, #ffedd5 55%, #fed7aa 100%)",
-                border: "1.5px solid rgba(249,115,22,0.25)",
-                boxShadow: "0 6px 24px -6px rgba(249,115,22,0.2), inset 0 1px 0 rgba(255,255,255,0.8)",
-              }}
-            >
-              <div className="pointer-events-none absolute -top-8 -right-8 h-28 w-28 rounded-full opacity-40"
-                style={{ background: "radial-gradient(circle, #fdba74, transparent 70%)" }} />
-              <div className="pointer-events-none absolute -bottom-5 -left-5 h-20 w-20 rounded-full opacity-20"
-                style={{ background: "radial-gradient(circle, #f97316, transparent 70%)" }} />
-
-              <div className="relative z-10 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div
-                    className="flex h-12 w-12 items-center justify-center rounded-2xl text-2xl"
-                    style={{ background: "rgba(249,115,22,0.12)", border: "1.5px solid rgba(249,115,22,0.25)" }}
-                  >
-                    🏫
-                  </div>
-                  <div>
-                    <p className="text-[15px] font-black tracking-tight text-orange-900">Coaching Center</p>
-                    <p className="text-[11px] font-bold text-orange-600/80">JEE Prep</p>
-                    <div className="mt-1 flex items-center gap-1.5">
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  id="exam-leave-coaching"
-                  onClick={() => leaveCoachingMutation.mutate()}
-                  disabled={leaveCoachingMutation.isPending}
-                  className="rounded-xl px-3 py-1.5 text-[11px] font-black tracking-wide transition-all duration-150 active:scale-95 disabled:opacity-50"
-                  style={{ background: "rgba(239,68,68,0.08)", color: "#dc2626", border: "1.5px solid rgba(239,68,68,0.18)" }}
-                >
-                  {leaveCoachingMutation.isPending ? "Leaving…" : "Drop Out"}
+          {/* ── Result Day: seat on offer ── */}
+          {rankData?.result_pending && (
+            <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
+              <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-600">Result Day 📝</p>
+              <h3 className="mt-1 text-lg font-black text-slate-800">{rankData.college?.name} offered you a seat</h3>
+              <p className="mt-1 text-[12px] font-semibold text-slate-500">
+                Take it now, or repeat the year for a better shot. One drop year only — and your friends will move on without you.
+              </p>
+              <div className="mt-4 flex gap-3">
+                <button type="button" id="result-accept" disabled={resultMutation.isPending}
+                  onClick={() => resultMutation.mutate("accept")}
+                  className="flex-1 rounded-2xl bg-primary px-4 py-3 text-sm font-black text-white active:scale-95 disabled:opacity-60">
+                  Accept Seat 🎓
+                </button>
+                <button type="button" id="result-drop" disabled={resultMutation.isPending}
+                  onClick={() => resultMutation.mutate("drop")}
+                  className="flex-1 rounded-2xl border border-rose-200 bg-white px-4 py-3 text-sm font-black text-rose-500 active:scale-95 disabled:opacity-60">
+                  Drop Year 😭
                 </button>
               </div>
             </div>
-          ) : null}
+          )}
+
+          {/* ── Batchmates & Faculty ── */}
+          <CohortPills
+            pills={[
+              { id: "exam-classmates", label: "Batchmates", emoji: "👥", href: "/school/classmates" },
+              { id: "exam-teachers",   label: "Faculty",    emoji: "🎓", href: "/school/teachers"   },
+            ]}
+          />
 
           {/* ── Age-specific actions ── */}
           {ageActions.length > 0 && (

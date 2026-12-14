@@ -1,24 +1,28 @@
 import asyncio
 import random
 import uuid
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 from sqlmodel import col, select
 
+from SelfyAPI.constants import RESULT_PENDING_TAG
 from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.services.director import embed_and_save
+from SelfyAPI.services.engine import client as engine
 from SelfyAPI.services.engine.dispatcher import emit_age_up
+from SelfyAPI.services.engine.payload import apply_stat_changes, char_state
 from SelfyAPI.services.naming import generate_name_async, get_states as svc_get_states
 
 from ..dependencies import RedisDep, SessionDep, UserDep
 from ..models.character import Character, CharacterCreate, Gender, Stage
 from ..models.event import LifeEvent
+from ..schemas.character import CharacterRead
 
 
 class AgeUpResponse(BaseModel):
-    character: Character
+    character: CharacterRead
     scenarios: List[Dict[str, Any]] = []
     new_events: List[Dict[str, Any]] = []
 
@@ -134,6 +138,8 @@ async def age_up(char_id: uuid.UUID, session: SessionDep, redis: RedisDep, bg_ta
         raise HTTPException(status_code=404, detail="Character not found.")
     if not char.alive:
         raise HTTPException(status_code=400, detail="Character already dead.")
+    if RESULT_PENDING_TAG in (char.tags or []):
+        raise HTTPException(status_code=409, detail="Result Day pending — accept your seat or take a Drop Year in Exam Prep first.")
 
     new_events: List[Dict[str, Any]] = []
 
@@ -146,5 +152,57 @@ async def age_up(char_id: uuid.UUID, session: SessionDep, redis: RedisDep, bg_ta
     scenarios = await emit_age_up(char, session, redis, bg_tasks, log_memory)
 
     session.commit()
+    _ = (char.investments, char.assets, char.debts)
 
     return AgeUpResponse(character=char, scenarios=scenarios, new_events=new_events)
+
+
+class EventChoiceBody(BaseModel):
+    source: Literal["ambient", "scripted"]
+    event_id: str
+    choice_id: str
+
+
+@router.post("/{char_id}/event-choice")
+async def resolve_event_choice(
+    char_id: uuid.UUID,
+    body: EventChoiceBody,
+    session: SessionDep,
+    bg_tasks: BackgroundTasks,
+):
+    """Resolve an interactive scripted or ambient event choice from ScenarioCard."""
+    char = session.get(Character, char_id)
+    if not char:
+        raise HTTPException(status_code=404, detail="Character not found.")
+    if not char.alive:
+        raise HTTPException(status_code=400, detail="Character is dead.")
+
+    engine_type = "ambient.resolve" if body.source == "ambient" else "script.resolve_event_choice"
+    res = await engine.resolve(engine_type, {
+        "event_id":  body.event_id,
+        "choice_id": body.choice_id,
+        **char_state(char),
+    })
+    if "error" in res:
+        raise HTTPException(status_code=400, detail=res["error"])
+
+    apply_stat_changes(char, res.get("stat_changes", {}))
+    existing_tags = list(char.tags or [])
+    for tag in res.get("tags_granted", []):
+        if tag not in existing_tags:
+            existing_tags.append(tag)
+    char.tags = existing_tags
+    session.add(char)
+
+    outcome_text = res.get("text", "")
+    if outcome_text:
+        evt = LifeEvent(char_id=char.id, age=char.age, text=outcome_text)
+        session.add(evt)
+        bg_tasks.add_task(embed_and_save, evt.id)
+
+    session.commit()
+    return {
+        "title": res.get("title", "Event"),
+        "body":  outcome_text,
+        "icon":  res.get("icon", "auto_awesome"),
+    }

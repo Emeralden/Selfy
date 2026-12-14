@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 import random
 
@@ -71,16 +72,18 @@ async def change_school(
     from SelfyAPI.models.event import LifeEvent
     from SelfyAPI.services.scenarios import enrich_event
 
+    base_text = result.get("text", "")
+    text_hash = hashlib.sha1(base_text.encode("utf-8")).hexdigest()[:8]
     event = {
-        "id":        "change_school",
+        "id":        f"change_school:{text_hash}",
         "version":   "1.0",
-        "text_base": result.get("text", ""),
+        "text_base": base_text,
         "title":     result.get("title", ""),
     }
     await enrich_event(event, result.get("tone", "neutral"), redis, bg_tasks)
 
     if result.get("success"):
-        log_entry = LifeEvent(char_id=char_id, age=char.age, text=result.get("text", ""))
+        log_entry = LifeEvent(char_id=char_id, age=char.age, text=event["text_base"])
         session.add(log_entry)
         session.commit()
         session.refresh(log_entry)

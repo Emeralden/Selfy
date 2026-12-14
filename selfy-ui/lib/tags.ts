@@ -19,6 +19,9 @@ export const TAGS = {
   // ── Clubs ───────────────────────────────────────────────────────────────────
   CLUB_PREFIX:    "Club_",
 
+  // ── Social cohorts ──────────────────────────────────────────────────────────
+  CURRENT_COHORT: "Current_Cohort",
+
   // ── Academic reputation (granted by actions/engine) ──────────────────────
   TOPPER:         "Topper",
   SPORTSPERSON:   "Sportsperson",
@@ -37,3 +40,7 @@ export function hasClubTag(tags: string[]): boolean {
 
 /** Minimum age to show marital status on the self page. */
 export const MIN_MARITAL_AGE = 18;
+
+/** Mirror of SelfyAPI/constants.py exam/university tags. */
+export const RESULT_PENDING_TAG = "Result_Pending";
+export const DROP_YEAR_TAG = "Drop_Year";

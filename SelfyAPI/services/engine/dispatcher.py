@@ -112,7 +112,9 @@ async def emit_age_up(char, session, redis, bg_tasks, log_memory) -> list:
                 res = await fn(char)
             else:
                 res = fn(char)
-            if res is not None:
+            if isinstance(res, list):
+                results.extend(res)
+            elif res is not None:
                 results.append(res)
 
     return results

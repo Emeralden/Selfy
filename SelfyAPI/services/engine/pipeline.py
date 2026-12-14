@@ -12,13 +12,16 @@ This helper encapsulates all of them. Routers just fetch the char,
 build the payload, and call resolve_and_persist().
 """
 
+import hashlib
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException
+from sqlmodel import select
 
-from SelfyAPI.models.character import Character
+from SelfyAPI.constants import CURRENT_COHORT_TAG
+from SelfyAPI.models.character import Character, MaritalStatus
 from SelfyAPI.models.event import LifeEvent
-from SelfyAPI.models.npc import NPC
+from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.services.director import embed_and_save
 from SelfyAPI.services.engine import client as engine
 from SelfyAPI.services.engine.payload import (
@@ -67,14 +70,72 @@ async def resolve_and_persist(
             if tag not in (char.tags or []):
                 char.tags = list(char.tags or []) + [tag]
 
+    npc_deleted = False
     if npc is not None:
         apply_npc_changes(npc, result.get("npc_changes", {}))
+        if apply_stats:
+            if result.get("unfriend"):
+                if CURRENT_COHORT_TAG in (npc.tags or []):
+                    npc.role = NPCRole.CLASSMATE
+                    npc.is_significant = False
+                else:
+                    session.delete(npc)
+                    npc_deleted = True
+            else:
+                if result.get("role_change"):
+                    if npc.role == NPCRole.CLASSMATE and CURRENT_COHORT_TAG not in (npc.tags or []):
+                        npc.tags = list(npc.tags or []) + [CURRENT_COHORT_TAG]
+                    npc.role = NPCRole(result["role_change"])
+                if result.get("mark_significant"):
+                    npc.is_significant = True
+
+    if apply_stats:
+        marital_status = result.get("marital_status")
+        if marital_status == MaritalStatus.RELATIONSHIP.value and char.marital_status == MaritalStatus.SINGLE:
+            char.marital_status = MaritalStatus.RELATIONSHIP
+        elif marital_status == MaritalStatus.SINGLE.value and char.marital_status == MaritalStatus.RELATIONSHIP:
+            partner_query = select(NPC).where(
+                NPC.char_id == char.id,
+                NPC.alive == True,
+                NPC.role.in_([NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND]),
+            )
+            if npc is not None:
+                partner_query = partner_query.where(NPC.id != npc.id)
+            if not session.exec(partner_query).first():
+                char.marital_status = MaritalStatus.SINGLE
+
+        for entry in result.get("collateral_npcs") or []:
+            target_roles = []
+            for role_name in entry.get("roles", []):
+                try:
+                    target_roles.append(NPCRole(role_name))
+                except ValueError:
+                    continue
+            if not target_roles:
+                continue
+            targets = session.exec(
+                select(NPC).where(
+                    NPC.char_id == char.id,
+                    NPC.alive == True,
+                    NPC.role.in_(target_roles),
+                )
+            ).all()
+            deltas = entry.get("apply", {})
+            for target in targets:
+                for stat, delta in deltas.items():
+                    if hasattr(target, stat):
+                        current = getattr(target, stat)
+                        base = 50 if current is None else current
+                        setattr(target, stat, max(0, min(100, base + delta)))
+                session.add(target)
 
     # ── LLM enrichment ────────────────────────────────────────────────────────
+    base_text = result.get("text", "")
+    text_hash = hashlib.sha1(base_text.encode("utf-8")).hexdigest()[:8]
     event: dict[str, Any] = {
-        "id":        engine_payload.get("action_id") or engine_type,
+        "id":        f"{engine_payload.get('action_id') or engine_type}:{text_hash}",
         "version":   "1.0",
-        "text_base": result.get("text", ""),
+        "text_base": base_text,
         "title":     result.get("title", ""),
     }
     await enrich_event(event, result.get("tone", "neutral"), redis, bg_tasks)
@@ -83,11 +144,11 @@ async def resolve_and_persist(
     log_entry = LifeEvent(
         char_id=char.id,
         age=char.age,
-        text=result.get("text", ""),
+        text=event["text_base"],
     )
     session.add(log_entry)
     session.add(char)
-    if npc is not None:
+    if npc is not None and not npc_deleted:
         session.add(npc)
     for m in (extra_models or []):
         session.add(m)
@@ -100,6 +161,10 @@ async def resolve_and_persist(
         "title": event["title"],
         "body":  event["text_base"],
     }
+    if npc_deleted:
+        response["deleted"] = True
+    if result.get("unfriend"):
+        response["unfriend"] = True
     if extra_response:
         response.update(extra_response)
     for key in (result_fields or []):

@@ -9,19 +9,12 @@ if TYPE_CHECKING:
     from .finances import Asset, Debt, Investment
     from .npc import NPC
     from .event import LifeEvent
-
-
-class Sexuality(str, Enum):
-    STRAIGHT = "Straight"
-    GAY = "Gay"
-    BISEXUAL = "Bisexual"
-    ASEXUAL = "Asexual"
-    QUESTIONING = "Questioning"
+    from .skill import CharacterSkill
 
 
 class MaritalStatus(str, Enum):
     SINGLE = "Single"
-    RELATIONSHIP = "Relationship"
+    RELATIONSHIP = "In a Relationship"
     MARRIED = "Married"
     DIVORCED = "Divorced"
     WIDOWED = "Widowed"
@@ -96,7 +89,6 @@ class Character(SQLModel, table=True):
     appeal: int = Field(default=75)
     savvy: int = Field(default=25)
 
-    sexuality: Sexuality = Field(default=Sexuality.STRAIGHT)
     marital_status: MaritalStatus = Field(
         default=MaritalStatus.SINGLE,
         sa_column=Column(
@@ -119,8 +111,13 @@ class Character(SQLModel, table=True):
     events: list["LifeEvent"] = Relationship(
         sa_relationship_kwargs={"cascade": "all, delete-orphan"},
     )
+    skills: list["CharacterSkill"] = Relationship(
+        back_populates="character",
+        sa_relationship_kwargs={"cascade": "all, delete-orphan"},
+    )
 
     grades: int = Field(default=50)
+    university_tier: str | None = Field(default=None)
 
     avatar_url: str | None = Field(default=None)
 

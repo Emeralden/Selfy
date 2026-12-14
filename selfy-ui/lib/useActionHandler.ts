@@ -20,6 +20,8 @@ export interface PhaseAction {
 interface ActionResult {
   title: string;
   body: string;
+  deleted?: boolean;
+  unfriend?: boolean;
 }
 
 interface ActionErrorBody {

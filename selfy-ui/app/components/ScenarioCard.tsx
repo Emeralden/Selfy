@@ -1,15 +1,21 @@
 "use client";
 
 import { usePopupStore } from "../store/usePopupStore";
+import { useCharacterStore } from "../store/useCharacterStore";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { apiClient } from "@/lib/apiClient";
 
 export default function ScenarioCard() {
-  const { message, title, icon, choices, onChoice, clearPopup } =
+  const { message, title, icon, choices, onChoice, eventId, eventSource, showPopup, clearPopup } =
     usePopupStore();
+  const charId = useCharacterStore((s) => s.charId);
+  const queryClient = useQueryClient();
   const router = useRouter();
   const cardRef = useRef<HTMLDivElement>(null);
   const [showHint, setShowHint] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const hasChoices = choices && choices.length > 0;
 
@@ -43,9 +49,36 @@ export default function ScenarioCard() {
     }
   };
 
-  const handleChoice = (slug: string) => {
+  const handleChoice = async (slug: string) => {
+    if (submitting) return;
+    if (onChoice) {
+      clearPopup();
+      onChoice(slug);
+      return;
+    }
+    if (eventId && eventSource && charId) {
+      setSubmitting(true);
+      try {
+        const res = await apiClient.post(`/life/${charId}/event-choice`, {
+          source: eventSource,
+          event_id: eventId,
+          choice_id: slug,
+        });
+        queryClient.invalidateQueries({ queryKey: ["character", charId] });
+        queryClient.invalidateQueries({ queryKey: ["events", charId] });
+        if (res.data?.body) {
+          showPopup(res.data.body, res.data.title, res.data.icon);
+        } else {
+          clearPopup();
+        }
+      } catch {
+        clearPopup();
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     clearPopup();
-    onChoice?.(slug);
   };
 
   const variantStyles: Record<string, string> = {
@@ -126,11 +159,12 @@ export default function ScenarioCard() {
               <button
                 key={choice.slug}
                 id={`scenario-choice-${choice.slug}`}
+                disabled={submitting}
                 onClick={() => handleChoice(choice.slug)}
                 className={[
                   "flex items-center gap-3 w-full rounded-2xl px-4 py-3",
                   "text-left text-sm font-bold tracking-tight",
-                  "transition-all duration-150",
+                  "transition-all duration-150 disabled:opacity-60",
                   variantStyles[choice.variant ?? "muted"],
                 ].join(" ")}
               >

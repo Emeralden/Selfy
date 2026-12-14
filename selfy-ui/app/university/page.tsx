@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import Header from "../components/Header";
 import ChoicePicker from "../components/ChoicePicker";
+import CohortPills from "../components/CohortPills";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 import { apiClient } from "@/lib/apiClient";
@@ -30,7 +31,7 @@ export default function UniversityPage() {
   });
 
   // ── Standing (CGPA + college tier) from server ─────────────────────────────
-  const { data: standing } = useQuery({
+  const { data: standing, isLoading: isStandingLoading } = useQuery({
     queryKey: ["university-standing", charId, character?.grades],
     queryFn: async () => (await apiClient.get(`/university/${charId}/standing`)).data,
     enabled: !!charId && character?.grades != null,
@@ -54,7 +55,7 @@ export default function UniversityPage() {
     });
 
   // ── Loading ───────────────────────────────────────────────────────────────
-  if (isLoading || !character) {
+  if (isLoading || !character || isStandingLoading) {
     return (
       <div className="flex h-dvh items-center justify-center bg-background">
         <h1 className="animate-pulse text-xl font-black text-primary">Loading...</h1>
@@ -142,7 +143,7 @@ export default function UniversityPage() {
                 >
                   <span className="material-symbols-outlined text-[14px] text-violet-300">school</span>
                   <span className="text-[11px] font-black uppercase tracking-widest text-violet-200">
-                    {college?.acronym ?? "IIT"}
+                    {college?.acronym ?? "UNI"}
                   </span>
                 </div>
 
@@ -150,10 +151,10 @@ export default function UniversityPage() {
                   className="text-[22px] font-black leading-tight tracking-tight text-white"
                   style={{ textShadow: "0 2px 10px rgba(0,0,0,0.3)" }}
                 >
-                  {college?.name ?? "IIT Bombay"}
+                  {college?.name ?? "University"}
                 </h2>
                 <p className="mt-1 text-[12px] font-semibold text-violet-300/80">
-                  {college?.branch ?? "Computer Science & Engineering"}
+                  {college?.branch ?? ""}
                 </p>
               </div>
 
@@ -220,6 +221,14 @@ export default function UniversityPage() {
             </div>
 
           </div>
+
+          {/* ── University Peers & Faculty ── */}
+          <CohortPills
+            pills={[
+              { id: "uni-classmates", label: "Peers",   emoji: "👥", href: "/school/classmates" },
+              { id: "uni-teachers",   label: "Faculty", emoji: "🎓", href: "/school/teachers"   },
+            ]}
+          />
 
           {/* ── Age-specific actions ── */}
           {uniActions.length > 0 && (

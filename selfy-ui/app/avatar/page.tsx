@@ -8,8 +8,33 @@ import { apiClient } from "@/lib/apiClient";
 import Header from "../components/Header";
 import Link from "next/link";
 
+const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL || "http://localhost:8001";
+
 const OPTIONS = {
-  top: ["hat", "hijab", "turban", "winterHat1", "winterHat02", "winterHat03", "winterHat04", "bob", "bun", "curly", "curvy", "dreads", "frida", "fro", "froBand", "longButNotTooLong", "miaWallace", "shavedSides", "straight02", "straight01", "straightAndStrand", "dreads01", "dreads02", "frizzle", "shaggy", "shaggyMullet", "shortCurly", "shortFlat", "shortRound", "shortWaved", "sides", "theCaesar", "theCaesarAndSidePart", "bigHair"],
+  top: [
+    // Original styles (34)
+    "hat", "hijab", "turban", "winterHat1", "winterHat02", "winterHat03", "winterHat04",
+    "bob", "bun", "curly", "curvy", "dreads", "frida", "fro", "froBand", "longButNotTooLong",
+    "miaWallace", "shavedSides", "straight02", "straight01", "straightAndStrand",
+    "dreads01", "dreads02", "frizzle", "shaggy", "shaggyMullet", "shortCurly", "shortFlat",
+    "shortRound", "shortWaved", "sides", "theCaesar", "theCaesarAndSidePart", "bigHair",
+    // Custom Figma styles (60)
+    "sideSweptCrop", "wavySidePart01", "spikyFringe", "topKnotSide", "sideTuft",
+    "wavySidePart02", "tousledFringe", "sidePartClassic", "undercutPeak", "layeredShag",
+    "roundedKnot", "simpleFringe", "recedingSideCrop", "recedingSideCropWavy",
+    "recedingTexturedCrop", "horseshoeBald", "horseshoeBaldThin", "horseshoeBaldWavy",
+    "matureSideWave", "matureSlickSide", "matureSpikyCrop", "matureWavyCrop",
+    "horseshoeBaldTextured", "horseshoeBaldSide", "shaggyMessyCrop", "shaggyLayered",
+    "shaggySideSwept", "shaggySidePart", "texturedCropThick", "fringeSweptUp",
+    "fringeSidePartThick", "spikyTexturedSide", "shaggyFullCrop", "shaggyFullLayered",
+    "shaggyCenterPart", "centerPartLongBob", "longStraightCenterPart", "longWavyCenterPart",
+    "highPonytail", "longBraid", "bobWithBangs", "messyBun", "bunWithBangs",
+    "bluntBobWithBangs", "longWavyCenterPart02", "spaceBuns", "wavyBobWithBangs",
+    "messyBunWithBangs", "sideFringeWavy", "wavyBobCenter", "shortTexturedCrop",
+    "sideSweptWavyLong", "sidePartWavyThick", "curlyFringeFull", "curlyFullCrop",
+    "sideBunWavy", "bobWithFringe", "shortSpikyWavy", "longWavyCenterPart03",
+    "sideSweptWavyShort",
+  ],
   accessories: ["", "kurt", "prescription01", "prescription02", "round", "sunglasses", "wayfarers", "eyepatch"],
   clothing: ["blazerAndShirt", "blazerAndSweater", "collarAndSweater", "graphicShirt", "hoodie", "overall", "shirtCrewNeck", "shirtScoopNeck", "shirtVNeck"],
   eyes: ["closed", "cry", "default", "eyeRoll", "happy", "hearts", "side", "squint", "surprised", "winkWacky", "wink", "xDizzy"],
@@ -70,6 +95,20 @@ export default function AvatarBuilder() {
         if (res.data.avatar_url) {
           const urlParams = new URL(res.data.avatar_url).searchParams;
           const newParams = { ...avatarParams };
+          const traitsRaw = urlParams.get('traits');
+          if (traitsRaw) {
+            try {
+              const parsed = JSON.parse(traitsRaw) as Record<string, string>;
+              for (const key of Object.keys(OPTIONS) as Array<keyof typeof OPTIONS>) {
+                const val = parsed[key];
+                if (typeof val === 'string' && val && OPTIONS[key].includes(val)) {
+                  newParams[key] = val;
+                }
+              }
+            } catch {
+              // ignore malformed traits JSON
+            }
+          }
           for (const key of Object.keys(OPTIONS)) {
             const val = urlParams.get(key);
             if (val) newParams[key] = val;
@@ -89,19 +128,15 @@ export default function AvatarBuilder() {
   }, [CHAR_ID]);
 
   const generateUrl = (params: Record<string, string>) => {
-    const q = new URLSearchParams();
+    const traits: Record<string, string> = { nose: "default" };
     Object.entries(params).forEach(([k, v]) => {
-      if (v) q.set(k, v);
+      if (v && k !== "seed") traits[k] = v;
     });
-    
-    // Enforce display of optional items
-    q.set('facialHairProbability', params.facialHair ? '100' : '0');
-    q.set('accessoriesProbability', params.accessories ? '100' : '0');
     if (params.hairColor) {
-      q.set('facialHairColor', params.hairColor);
+      traits.facialHairColor = params.hairColor;
+      traits.eyebrowsColor = params.hairColor;
     }
-    
-    return `https://api.dicebear.com/9.x/avataaars/svg?${q.toString()}`;
+    return `${ENGINE_URL}/avatar/render?traits=${encodeURIComponent(JSON.stringify(traits))}&v=6`;
   };
 
   const handleSave = async () => {
@@ -204,6 +239,7 @@ export default function AvatarBuilder() {
                   <img
                     src={generateUrl({ ...avatarParams, [activeCategory]: opt })}
                     alt={opt || 'none'}
+                    loading="lazy"
                     className="h-full w-full object-contain"
                   />
                 </div>

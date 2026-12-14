@@ -10,10 +10,14 @@ async def process_redis_cleanup(snapshot, session, redis, bg_tasks, log_memory):
 
     async def _cleanup():
         import asyncio
-        await asyncio.gather(
+        coros = [
             redis.delete(f"char:{char_id}:school"),
             redis.delete(f"cooldowns:{char_id}"),
-        )
+        ]
+        if not snapshot.get("alive", True):
+            coros.append(redis.delete(f"used_names:{char_id}"))
+            coros.append(redis.delete(f"used_avatars:{char_id}"))
+        await asyncio.gather(*coros)
 
     bg_tasks.add_task(_cleanup)
     return None  # no char mutations, no apply phase needed

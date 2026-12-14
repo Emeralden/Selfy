@@ -11,10 +11,16 @@ from .character import Character, Gender
 class NPCRole(str, Enum):
     FATHER = "Father"
     MOTHER = "Mother"
+    SIBLING = "Sibling"
     CLASSMATE = "Classmate"
     TEACHER = "Teacher"
     COUSIN = "Rival_Cousin"
     AUNT = "Nosy_Aunt"
+    FRIEND = "Friend"
+    BEST_FRIEND = "Best_Friend"
+    BOYFRIEND = "Boyfriend"
+    GIRLFRIEND = "Girlfriend"
+    EX = "Ex"
 
 
 class NPC(SQLModel, table=True):

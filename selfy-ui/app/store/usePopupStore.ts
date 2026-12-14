@@ -7,12 +7,16 @@ export interface ScenarioChoice {
   variant?: 'primary' | 'danger' | 'muted';
 }
 
+export type EventSource = 'ambient' | 'scripted';
+
 interface PopupState {
   message: string | null;
   title: string;
   icon: string;
   choices: ScenarioChoice[];
   onChoice: ((slug: string) => void) | null;
+  eventId: string | null;
+  eventSource: EventSource | null;
 
   // Simple text popup (backward compat)
   showPopup: (msg: string, title?: string, icon?: string) => void;
@@ -38,13 +42,31 @@ export const usePopupStore = create<PopupState>((set, get) => ({
   icon: 'notifications',
   choices: [],
   onChoice: null,
+  eventId: null,
+  eventSource: null,
   queue: [],
 
   showPopup: (msg, title = 'Popup', icon = 'notifications') =>
-    set({ message: msg, title, icon, choices: [], onChoice: null }),
+    set({
+      message: msg,
+      title,
+      icon,
+      choices: [],
+      onChoice: null,
+      eventId: null,
+      eventSource: null,
+    }),
 
   showScenario: (title, msg, choices, onChoice, icon = 'auto_awesome') =>
-    set({ message: msg, title, icon, choices, onChoice }),
+    set({
+      message: msg,
+      title,
+      icon,
+      choices,
+      onChoice,
+      eventId: null,
+      eventSource: null,
+    }),
 
   enqueueScenarios: (scenarios) => {
     if (!scenarios || scenarios.length === 0) return;
@@ -56,6 +78,8 @@ export const usePopupStore = create<PopupState>((set, get) => ({
         message: first.text_base,
         choices: first.choices || [],
         icon: first.icon || 'auto_awesome',
+        eventId: first.id ?? null,
+        eventSource: first.source ?? null,
         queue: rest,
         onChoice: null,
       });
@@ -73,11 +97,22 @@ export const usePopupStore = create<PopupState>((set, get) => ({
         message: first.text_base,
         choices: first.choices || [],
         icon: first.icon || 'auto_awesome',
+        eventId: first.id ?? null,
+        eventSource: first.source ?? null,
         queue: rest,
         onChoice: null,
       });
     } else {
-      set({ message: null, title: 'Popup', icon: 'notifications', choices: [], onChoice: null, queue: [] });
+      set({
+        message: null,
+        title: 'Popup',
+        icon: 'notifications',
+        choices: [],
+        onChoice: null,
+        eventId: null,
+        eventSource: null,
+        queue: [],
+      });
     }
   },
 }));

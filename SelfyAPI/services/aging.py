@@ -1,13 +1,17 @@
 import asyncio
 
-from SelfyAPI.models.character import Character, Stage
-from SelfyAPI.models.npc import NPC
+from SelfyAPI.models.character import Character, MaritalStatus, Stage
+from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.models.user import User
 from SelfyAPI.services.director import generate_eulogy
 from SelfyAPI.services.engine.dispatcher import subscribe_age_up
 from SelfyAPI.services.engine import client as engine
 from SelfyAPI.services.engine.payload import apply_stat_changes, apply_npc_changes
-from SelfyAPI.services.social import purge_npcs, spawn_extended, spawn_school_cohort
+from SelfyAPI.constants import DROP_YEAR_TAG, EXPELLED_TAG, RESULT_PENDING_TAG
+from SelfyAPI.services.economy import process_yearly_economy
+from SelfyAPI.services.qualification import compute_character_tier
+from SelfyAPI.services.result_day import process_graduation, process_university_year, resolve_result_day
+from SelfyAPI.services.social import purge_npcs, spawn_extended, spawn_school_cohort, spawn_sibling
 
 
 # ── Wave 1: age increment only ────────────────────────────────────────────────
@@ -63,10 +67,77 @@ async def process_avatar_aging(snapshot, session, redis, bg_tasks, log_memory):
         if avatar_result.get("avatar_url"):
             char.avatar_url = avatar_result["avatar_url"]
 
-        if stage_result.get("stage_changed"):
-            char.stage = Stage(stage_result["new_stage"])
+        scenarios: list[dict] = []
+        new_stage = stage_result["new_stage"] if stage_result.get("stage_changed") else None
+        tags = char.tags or []
+
+        # Year-end detention bites before any stage change (3rd strike → expelled).
+        if char.stage == Stage.UNIVERSITY:
+            scenarios += await process_university_year(char, log_memory)
+
+        # Result Day replaces the silent Exam-Prep → University teleport (18, or 19 after a drop year).
+        if (char.stage == Stage.EXAM_PREP and RESULT_PENDING_TAG not in tags
+                and (new_stage == Stage.UNIVERSITY.value
+                     or (DROP_YEAR_TAG in tags and char.age >= 19))):
+            return scenarios + await resolve_result_day(char, session, log_memory)
+
+        if new_stage:
+            graduating = new_stage == Stage.ADULT.value and (
+                char.stage == Stage.UNIVERSITY or EXPELLED_TAG in (char.tags or []))
+            char.stage = Stage(new_stage)
+            # Fallback tier lock for any non-Exam-Prep route into University.
+            if char.stage == Stage.UNIVERSITY and not char.university_tier:
+                _, char.university_tier = await compute_character_tier(char, session)
             for event in stage_result.get("lifecycle", []):
                 await _handle_lifecycle(event, char, session)
+            if graduating:
+                scenarios += await process_graduation(char, log_memory)
+
+        return scenarios or None
+
+    return apply
+
+
+@subscribe_age_up(priority=25, wave=2)
+async def process_economy_aging(snapshot, session, redis, bg_tasks, log_memory):
+    """Run annual cash inflows, festival envelopes, investment yields, upkeep, and debt interest."""
+    async def apply(char):
+        return await process_yearly_economy(char, session, log_memory) or None
+
+    return apply
+
+
+@subscribe_age_up(priority=28, wave=2)
+async def process_sibling_birth(snapshot, session, redis, bg_tasks, log_memory):
+    """RNG roll for Mom having a baby sibling while character is 2–10."""
+    npcs = snapshot.get("_npcs", [])
+    mom = next((n for n in npcs if n.get("alive") and n.get("role") == NPCRole.MOTHER.value), None)
+    sibling_count = sum(1 for n in npcs if n.get("role") == NPCRole.SIBLING.value)
+
+    res = await engine.resolve("script.sibling_birth", {
+        "age":           snapshot.get("age", 0),
+        "mom_alive":     bool(mom),
+        "mom_age":       mom["age"] if mom else 999,
+        "sibling_count": sibling_count,
+    })
+    if not res.get("born"):
+        return None
+
+    async def apply(char):
+        sib = await spawn_sibling(char, session, res, commit=False)
+        word = res["word"]
+        text = (
+            f"Mom had a baby {word}! Meet your new little {word}, {sib.first_name}. "
+            f"Your quiet days are officially over. 👶✨"
+        )
+        log_memory(text)
+        return {
+            "id":        f"sibling_birth_{sib.id}",
+            "title":     res["title"],
+            "text_base": text,
+            "icon":      res.get("icon", "child_friendly"),
+            "choices":   [],
+        }
 
     return apply
 
@@ -95,7 +166,9 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
             engine.resolve("script.aging", snapshot),
             engine.resolve("script.relations", {
                 "sociability": snapshot["sociability"],
-                "npcs": npc_snaps,
+                "last_name":   snapshot.get("last_name", ""),
+                "char_age":    snapshot.get("age", 0),
+                "npcs":        npc_snaps,
             }),
         )
     else:
@@ -104,12 +177,42 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
 
     def apply(char):
         apply_stat_changes(char, aging_changes)
+        breakup_scenarios = []
         if relations_result:
             npc_map = {str(n.id): n for n in (char.npcs or [])}
             for updated in relations_result:
                 npc = npc_map.get(updated["id"])
-                if npc:
-                    apply_npc_changes(npc, updated)
+                if not npc:
+                    continue
+                npc_stats = {
+                    k: v for k, v in updated.items()
+                    if k in ("affection", "trust", "respect", "resentment", "age")
+                }
+                apply_npc_changes(npc, npc_stats)
+                if updated.get("role_change"):
+                    npc.role = NPCRole(updated["role_change"])
+                    if updated.get("mark_significant"):
+                        npc.is_significant = True
+                    evt = updated.get("breakup_event")
+                    if evt:
+                        log_memory(evt["text"])
+                        breakup_scenarios.append({
+                            "id": f"breakup_{npc.id}",
+                            "title": evt["title"],
+                            "text_base": evt["text"],
+                            "icon": "heart_broken",
+                            "choices": [],
+                        })
+
+            if breakup_scenarios and char.marital_status == MaritalStatus.RELATIONSHIP:
+                has_partner = any(
+                    n.alive and n.role in (NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND)
+                    for n in (char.npcs or [])
+                )
+                if not has_partner:
+                    char.marital_status = MaritalStatus.SINGLE
+
+        return breakup_scenarios[0] if breakup_scenarios else None
 
     return apply
 

@@ -98,7 +98,11 @@ export default function Page() {
         usePopupStore.getState().enqueueScenarios(data.scenarios);
       }
     },
-    onError: () => setAgingOverlay(false),
+    onError: (err: any) => {
+      setAgingOverlay(false);
+      const detail = err?.response?.data?.detail;
+      if (detail) usePopupStore.getState().showPopup(detail, "Hold up ✋", "warning");
+    },
   });
 
   const isAgingUp = agingOverlay;
@@ -141,7 +145,7 @@ export default function Page() {
           <Link href="/avatar" className="flex h-12 w-12 overflow-hidden items-center justify-center rounded-xl bg-white transition-transform active:scale-95 border border-primary/20 shadow-sm shrink-0">
             {character.avatar_url ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={character.avatar_url} alt="Avatar" className="h-full w-full object-contain scale-[1.23] translate-y-[0.5rem]" />
+              <img src={character.avatar_url} alt="Avatar" className="h-full w-full object-contain scale-[1.25] translate-y-[6px]" />
             ) : (
               <span className="material-symbols-outlined text-2xl text-primary">account_circle</span>
             )}
@@ -157,12 +161,12 @@ export default function Page() {
         </div>
 
         <div className="flex items-center gap-4">
-          <Link href="/finances" className="flex items-center gap-3 text-right transition-opacity hover:opacity-80 active:scale-95">
+          <div className="flex items-center gap-3 text-right">
             <div className="h-4 w-px bg-outline-variant" />
             <span className="text-xl font-black tracking-tight text-primary">
               {`₹${character.cash}`}
             </span>
-          </Link>
+          </div>
         </div>
       </div>
 

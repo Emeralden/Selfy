@@ -16,7 +16,7 @@ router = APIRouter(prefix="/auth")
 def register(user_in: UserCreate, session: SessionDep):
     existing_user = session.exec(select(User).where(User.username == user_in.username)).first()
     if existing_user:
-        raise HTTPException(status_code=400, detail="Bro, username is taken!")
+        raise HTTPException(status_code=400, detail="Ayyo, username is taken!")
         
     hashed = hash_password(user_in.password)
 

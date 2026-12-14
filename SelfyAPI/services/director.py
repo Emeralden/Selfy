@@ -2,7 +2,6 @@ import asyncio
 import json
 from uuid import UUID
 
-import google.genai as genai
 from google.genai import types
 from sqlmodel import Session, select
 
@@ -10,10 +9,10 @@ from ..config import settings
 from ..database import engine
 from ..dependencies import SessionDep
 from ..models.event import LifeEvent
+from .llm import client, generate_text
 
-client = genai.Client(api_key=settings.gemini_api_key)
-embedding_model = "gemini-embedding-2"
-director_model = "gemini-3.1-flash-lite"
+embedding_model = settings.selfy_embedding_model
+director_model = settings.selfy_gemini_model
 
 
 def _director_prompt(event_trigger: str, age: int, context: str) -> str:
@@ -102,16 +101,11 @@ async def generate_scenario(
     context = await recall_trauma(char_id, event_trigger, session)
     prompt = _director_prompt(event_trigger, age, context or "No relevant memories yet.")
 
-    loop = asyncio.get_running_loop()
-    raw = await loop.run_in_executor(
-        None,
-        lambda: client.models.generate_content(
-            model=director_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-            ),
-        ).text
+    raw = await generate_text(
+        prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+        ),
     )
 
     return json.loads(raw)
@@ -122,12 +116,4 @@ async def generate_eulogy(char_id: UUID, name: str, age: int, session: SessionDe
     
     prompt = _eulogy_prompt(name, age, context or "They did literally nothing of note.")
 
-    loop = asyncio.get_running_loop()
-    raw = await loop.run_in_executor(
-        None,
-        lambda: client.models.generate_content(
-            model=director_model,
-            contents=prompt,
-        ).text
-    )
-    return raw
+    return await generate_text(prompt)

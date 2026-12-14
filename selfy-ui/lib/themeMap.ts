@@ -17,6 +17,7 @@ export const THEME_MAP: Record<string, ThemeEntry> = {
   red:    { color: "#EF4444", bg: "linear-gradient(135deg, #FFF1F2, #FFE4E6)", glow: "rgba(239,68,68,0.18)"   },
   joy:    { color: "#FF6B00", bg: "linear-gradient(135deg, #FFF7ED, #FFEDD5)", glow: "rgba(255,107,0,0.18)"   },
   purple: { color: "#6D28D9", bg: "linear-gradient(135deg, #F5F3FF, #EDE9FE)", glow: "rgba(109,40,217,0.18)"  },
+  teal:   { color: "#0D9488", bg: "linear-gradient(135deg, #F0FDFA, #CCFBF1)", glow: "rgba(13,148,136,0.18)"  },
   slate:  { color: "#64748B", bg: "linear-gradient(135deg, #F8FAFC, #F1F5F9)", glow: "rgba(100,116,139,0.18)" },
 };
 

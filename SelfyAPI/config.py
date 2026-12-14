@@ -6,6 +6,8 @@ class Settings(BaseSettings):
     redis_token: str
     secret_key: str
     gemini_api_key: str
+    selfy_gemini_model: str = "gemini-flash-lite-latest"
+    selfy_embedding_model: str = "gemini-embedding-2"
     env_state: str = "prod"
     engine_url: str = "http://localhost:8001"
     engine_api_key: str = "dev-key"

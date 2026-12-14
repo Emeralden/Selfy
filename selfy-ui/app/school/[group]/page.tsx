@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
+import { getStageRoute } from "@/lib/stageMeta";
+import { TAGS } from "@/lib/tags";
 
 type Gender = "Male" | "Female" | string;
 
@@ -17,6 +19,7 @@ type NPC = {
   gender: Gender;
   role: string;
   is_significant: boolean;
+  tags?: string[];
   avatar_url?: string | null;
 };
 
@@ -70,7 +73,7 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
                 className="inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wide"
                 style={{ background: genderTint(npc.gender), color: accent, border: `1px solid ${accent}18` }}
               >
-                {npc.role}
+                {npc.role.replaceAll("_", " ")}
               </span>
               <span className="text-[10px] font-semibold text-slate-400">Age {npc.age}</span>
             </div>
@@ -106,13 +109,48 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
   const charId = rawCharId ?? "";
   const config = ROLE_CONFIG[group] ?? ROLE_CONFIG.classmates;
 
+  const { data: character } = useQuery<{ stage?: string }>({
+    queryKey: ["character", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
+    enabled: !!rawCharId,
+  });
+
   const { data: npcs = [], isLoading: npcsQueryLoading } = useQuery<NPC[]>({
     queryKey: ["npcs", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}/npcs`)).data,
     enabled: !!rawCharId,
   });
 
-  const list = npcs.filter((npc) => config.filter.includes(npc.role.toLowerCase()));
+  const stage = character?.stage ?? "School";
+  const stageRoute = getStageRoute(stage);
+  const backHref = stageRoute !== "#" ? stageRoute : "/school";
+
+  const isClassmatesGroup = group !== "teachers";
+  const headerTitle = isClassmatesGroup
+    ? stage === "Exam-Prep"
+      ? "Batchmates"
+      : stage === "University"
+        ? "Peers"
+        : "Classmates"
+    : stage === "Exam-Prep" || stage === "University"
+      ? "Faculty"
+      : "Teachers";
+
+  const emptyMessage = isClassmatesGroup
+    ? stage === "Exam-Prep"
+      ? "No batchmates yet. Age up to meet your coaching batch! 🏫"
+      : stage === "University"
+        ? "No peers yet. Age up to meet your campus cohort! 🎓"
+        : "No classmates yet. Age up to school age to get a cohort! 🏫"
+    : stage === "Exam-Prep" || stage === "University"
+      ? "No faculty yet. Age up to meet your instructors! 🎓"
+      : "No teachers yet. Age up to school age to meet your teachers! 🎓";
+
+  const list = npcs.filter((npc) => {
+    const role = npc.role.toLowerCase();
+    if (!isClassmatesGroup) return config.filter.includes(role);
+    return config.filter.includes(role) || (npc.tags ?? []).includes(TAGS.CURRENT_COHORT);
+  });
 
   if (!rawCharId || npcsQueryLoading) {
     return (
@@ -131,7 +169,7 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
         <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
           <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
           <div className="relative flex items-center justify-center">
-            <Link href="/school" className="absolute left-0">
+            <Link href={backHref} className="absolute left-0">
               <button
                 type="button"
                 className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
@@ -140,7 +178,7 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
               </button>
             </Link>
 
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">{config.title}</h1>
+            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">{headerTitle}</h1>
 
             <div
               className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
@@ -171,9 +209,7 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
               boxShadow: `0 4px 18px -8px ${config.glow}, inset 0 1px 0 rgba(255,255,255,0.8)`,
             }}
           >
-            {group === "classmates"
-              ? "No classmates yet. Age up to school age to get a cohort! 🏫"
-              : "No teachers yet. Age up to school age to meet your teachers! 🎓"}
+            {emptyMessage}
           </div>
         )}
 

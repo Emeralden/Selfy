@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Header from "../components/Header";
 import ChoicePicker from "../components/ChoicePicker";
+import CohortPills from "../components/CohortPills";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 import { usePopupStore } from "../store/usePopupStore";
@@ -60,8 +61,8 @@ const CORE_ACTION_IDS = new Set(["change_school", "participate", "drop_out"]);
 
 // ── Social pills ─────────────────────────────────────────────────────────
 const SOCIAL_PILLS = [
-  { id: "classmates", label: "Classmates", emoji: "👥" },
-  { id: "teachers",   label: "Teachers",   emoji: "🎓" },
+  { id: "school-classmates", label: "Classmates", emoji: "👥", href: "/school/classmates" },
+  { id: "school-teachers",   label: "Teachers",   emoji: "🎓", href: "/school/teachers"   },
 ];
 
 
@@ -365,17 +366,7 @@ export default function SchoolPage() {
           )}
 
           {/* ── Social Pills ── */}
-          <div className="flex gap-3">
-            {SOCIAL_PILLS.map((pill) => (
-              <button key={pill.id} id={`school-${pill.id}`} type="button"
-                onClick={() => router.push(`/school/${pill.id}`)}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm transition-all duration-150 hover:border-primary/30 hover:bg-primary/5 hover:shadow-md active:scale-[0.97]">
-                <span className="text-lg leading-none">{pill.emoji}</span>
-                <span className="text-[13px] font-black tracking-wide text-slate-700">{pill.label}</span>
-                <span className="material-symbols-outlined ml-auto text-[16px] text-slate-300">chevron_right</span>
-              </button>
-            ))}
-          </div>
+          <CohortPills pills={SOCIAL_PILLS} />
 
           {/* ── Core actions — 3 compact square cards derived from engine response ── */}
           <div className="grid grid-cols-3 gap-3">

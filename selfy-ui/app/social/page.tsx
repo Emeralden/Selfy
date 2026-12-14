@@ -50,6 +50,13 @@ const SECTION_TONES: Record<string, SectionTone> = {
     bg: "linear-gradient(135deg, #EEF2FF, #E0E7FF)",
     glow: "rgba(79,70,229,0.16)",
   },
+  exes: {
+    title: "EXES",
+    icon: "heart_broken",
+    color: "#E11D48",
+    bg: "linear-gradient(135deg, #FFF1F2, #FFE4E6)",
+    glow: "rgba(225,29,72,0.16)",
+  },
   extended: {
     title: "EXTENDED",
     icon: "diversity_3",
@@ -69,15 +76,18 @@ const INTIMACY_ROLES = new Set([
   "fiancee"
 ]);
 
-const FAMILY_ROLES = new Set(["father", "mother", "parent"]);
+const FAMILY_ROLES = new Set(["father", "mother", "parent", "sibling"]);
 
 const FRIEND_ROLES = new Set([
   "friend",
+  "best_friend",
   "best friend",
   "classmate",
   "school friend",
   "college friend",
 ]);
+
+const EX_ROLES = new Set(["ex"]);
 
 function normalizeRole(role: string): string {
   return role.trim().toLowerCase();
@@ -144,7 +154,7 @@ function SocialCard({ npc, tone }: { npc: NPC; tone: SectionTone }) {
                   border: `1px solid ${accent}18`,
                 }}
               >
-                <span className="truncate">{npc.role}</span>
+                <span className="truncate">{npc.role.replaceAll("_", " ")}</span>
               </span>
             </div>
           </div>
@@ -219,7 +229,7 @@ export default function SocialPage() {
 
   const isLoading = !rawCharId || npcsQueryLoading;
 
-  const { intimacy, family, friends, extended } = useMemo(() => {
+  const { intimacy, family, friends, exes, extended } = useMemo(() => {
     const significant = npcs.filter((npc) => npc.is_significant);
 
     const intimacyList = significant.filter((npc) =>
@@ -231,12 +241,16 @@ export default function SocialPage() {
     const friendsList = significant.filter((npc) =>
       FRIEND_ROLES.has(normalizeRole(npc.role)),
     );
+    const exesList = significant.filter((npc) =>
+      EX_ROLES.has(normalizeRole(npc.role)),
+    );
     const extendedList = significant.filter((npc) => {
       const role = normalizeRole(npc.role);
       return (
         !INTIMACY_ROLES.has(role) &&
         !FAMILY_ROLES.has(role) &&
-        !FRIEND_ROLES.has(role)
+        !FRIEND_ROLES.has(role) &&
+        !EX_ROLES.has(role)
       );
     });
 
@@ -244,6 +258,7 @@ export default function SocialPage() {
       intimacy: intimacyList,
       family: familyList,
       friends: friendsList,
+      exes: exesList,
       extended: extendedList,
     };
   }, [npcs]);
@@ -293,6 +308,10 @@ export default function SocialPage() {
 
         {friends.length > 0 && (
           <SocialSection tone={SECTION_TONES.friends} npcs={friends} />
+        )}
+
+        {exes.length > 0 && (
+          <SocialSection tone={SECTION_TONES.exes} npcs={exes} />
         )}
 
         {extended.length > 0 && (

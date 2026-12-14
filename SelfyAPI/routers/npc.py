@@ -37,6 +37,17 @@ def _get_char_and_npc(
     return char, npc
 
 
+def _available_payload(char: Character, npc: NPC) -> dict:
+    """Build the engine payload for npc.available checks."""
+    return {
+        "npc_role":    npc.role.value,
+        "npc_gender":  npc.gender.value if npc.gender else "Male",
+        "age":         char.age,
+        "tags":        list(char.tags or []),
+        "char_gender": char.gender.value if char.gender else "Male",
+    }
+
+
 @router.get("/{char_id}/{npc_id}/actions")
 async def get_actions(
     char_id: uuid.UUID,
@@ -45,11 +56,7 @@ async def get_actions(
 ):
     """Return the action list appropriate for this NPC's role."""
     char, npc = _get_char_and_npc(char_id, npc_id, session)
-    return await engine.resolve("npc.available", {
-        "npc_role": npc.role.value,
-        "age":      char.age,
-        "tags":     list(char.tags or []),
-    })
+    return await engine.resolve("npc.available", _available_payload(char, npc))
 
 
 @router.get("/{char_id}/{npc_id}/interact")
@@ -66,11 +73,7 @@ async def interact(
     char, npc = _get_char_and_npc(char_id, npc_id, session)
 
     # 1. Validate action exists for this NPC's role
-    available = await engine.resolve("npc.available", {
-        "npc_role": npc.role.value,
-        "age":      char.age,
-        "tags":     list(char.tags or []),
-    })
+    available = await engine.resolve("npc.available", _available_payload(char, npc))
     action_meta = next((a for a in available if a["id"] == action_name), None)
     if not action_meta:
         raise HTTPException(
@@ -98,5 +101,5 @@ async def interact(
         bg_tasks=bg_tasks,
         apply_stats=stats_apply,
         npc=npc if stats_apply else None,
-        result_fields=["success", "roll", "npc_changes"],
+        result_fields=["success", "roll", "npc_changes", "role_change"],
     )
