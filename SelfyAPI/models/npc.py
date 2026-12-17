@@ -12,6 +12,7 @@ class NPCRole(str, Enum):
     FATHER = "Father"
     MOTHER = "Mother"
     SIBLING = "Sibling"
+    CHILD = "Child"
     CLASSMATE = "Classmate"
     TEACHER = "Teacher"
     COUSIN = "Rival_Cousin"
@@ -20,6 +21,7 @@ class NPCRole(str, Enum):
     BEST_FRIEND = "Best_Friend"
     BOYFRIEND = "Boyfriend"
     GIRLFRIEND = "Girlfriend"
+    SPOUSE = "Spouse"
     EX = "Ex"
 
 

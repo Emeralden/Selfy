@@ -11,7 +11,7 @@ from SelfyAPI.constants import DROP_YEAR_TAG, EXPELLED_TAG, RESULT_PENDING_TAG
 from SelfyAPI.services.economy import process_yearly_economy
 from SelfyAPI.services.qualification import compute_character_tier
 from SelfyAPI.services.result_day import process_graduation, process_university_year, resolve_result_day
-from SelfyAPI.services.social import purge_npcs, spawn_extended, spawn_school_cohort, spawn_sibling
+from SelfyAPI.services.social import purge_npcs, spawn_child, spawn_extended, spawn_school_cohort, spawn_sibling
 
 
 # ── Wave 1: age increment only ────────────────────────────────────────────────
@@ -89,7 +89,7 @@ async def process_avatar_aging(snapshot, session, redis, bg_tasks, log_memory):
             if char.stage == Stage.UNIVERSITY and not char.university_tier:
                 _, char.university_tier = await compute_character_tier(char, session)
             for event in stage_result.get("lifecycle", []):
-                await _handle_lifecycle(event, char, session)
+                scenarios += await _handle_lifecycle(event, char, session, log_memory)
             if graduating:
                 scenarios += await process_graduation(char, log_memory)
 
@@ -103,6 +103,36 @@ async def process_economy_aging(snapshot, session, redis, bg_tasks, log_memory):
     """Run annual cash inflows, festival envelopes, investment yields, upkeep, and debt interest."""
     async def apply(char):
         return await process_yearly_economy(char, session, log_memory) or None
+
+    return apply
+
+
+@subscribe_age_up(priority=27, wave=2)
+async def process_pregnancy_birth(snapshot, session, redis, bg_tasks, log_memory):
+    """Deliver a newborn Child NPC on age-up when the character has the Pregnant tag."""
+    if "Pregnant" not in (snapshot.get("tags") or []):
+        return None
+
+    res = await engine.resolve("script.pregnancy_birth", {"age": snapshot.get("age", 0)})
+    if not res.get("born"):
+        return None
+
+    async def apply(char):
+        char.tags = [t for t in (char.tags or []) if t != "Pregnant"]
+        child = await spawn_child(char, session, res, commit=False)
+        word = res["word"]
+        text = (
+            f"You welcomed a healthy baby {word} into the world! "
+            f"Meet {child.first_name} {child.last_name}. Sleep is now optional. 👶✨"
+        )
+        log_memory(text)
+        return {
+            "id":        f"pregnancy_birth_{child.id}",
+            "title":     res["title"],
+            "text_base": text,
+            "icon":      res.get("icon", "child_friendly"),
+            "choices":   [],
+        }
 
     return apply
 
@@ -142,7 +172,7 @@ async def process_sibling_birth(snapshot, session, redis, bg_tasks, log_memory):
     return apply
 
 
-async def _handle_lifecycle(event: dict, char: Character, session):
+async def _handle_lifecycle(event: dict, char: Character, session, log_memory=None) -> list[dict]:
     t = event["type"]
     if t == "spawn_school_cohort":
         # commit=False — lifecycle runs as one atomic unit; age_up commits at the end
@@ -152,6 +182,23 @@ async def _handle_lifecycle(event: dict, char: Character, session):
     elif t == "purge_npcs":
         # commit=False — don't eagerly commit purge; spawn must succeed first
         purge_npcs(char, session, commit=False)
+    elif t == "retire":
+        if char.job_title or (char.salary or 0) > 0:
+            pension = int((char.salary or 0) * 0.40)
+            prev_title = char.job_title or "your job"
+            char.job_title = "Retired"
+            char.salary = pension
+            msg = f"Retired from {prev_title} at age {char.age}! Annual pension locked at ₹{pension:,}/yr. 👴✨"
+            if log_memory:
+                log_memory(msg)
+            return [{
+                "id":        "retired",
+                "title":     "Happy Retirement! 👴",
+                "text_base": msg,
+                "icon":      "elderly",
+                "choices":   [],
+            }]
+    return []
 
 
 @subscribe_age_up(priority=20, wave=2)
@@ -177,7 +224,7 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
 
     def apply(char):
         apply_stat_changes(char, aging_changes)
-        breakup_scenarios = []
+        scenarios = []
         if relations_result:
             npc_map = {str(n.id): n for n in (char.npcs or [])}
             for updated in relations_result:
@@ -189,6 +236,20 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
                     if k in ("affection", "trust", "respect", "resentment", "age")
                 }
                 apply_npc_changes(npc, npc_stats)
+                if updated.get("alive") is False:
+                    npc.alive = False
+                    death_evt = updated.get("death_event")
+                    if death_evt:
+                        log_memory(death_evt["text"])
+                        scenarios.append({
+                            "id":        f"npc_death_{npc.id}",
+                            "title":     death_evt["title"],
+                            "text_base": death_evt["text"],
+                            "icon":      "sentiment_very_dissatisfied",
+                            "choices":   [],
+                        })
+                    if npc.role == NPCRole.SPOUSE:
+                        char.marital_status = MaritalStatus.WIDOWED
                 if updated.get("role_change"):
                     npc.role = NPCRole(updated["role_change"])
                     if updated.get("mark_significant"):
@@ -196,7 +257,7 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
                     evt = updated.get("breakup_event")
                     if evt:
                         log_memory(evt["text"])
-                        breakup_scenarios.append({
+                        scenarios.append({
                             "id": f"breakup_{npc.id}",
                             "title": evt["title"],
                             "text_base": evt["text"],
@@ -204,15 +265,15 @@ async def process_stat_decay(snapshot, session, redis, bg_tasks, log_memory):
                             "choices": [],
                         })
 
-            if breakup_scenarios and char.marital_status == MaritalStatus.RELATIONSHIP:
+            if scenarios and char.marital_status == MaritalStatus.RELATIONSHIP:
                 has_partner = any(
-                    n.alive and n.role in (NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND)
+                    n.alive and n.role in (NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND, NPCRole.SPOUSE)
                     for n in (char.npcs or [])
                 )
                 if not has_partner:
                     char.marital_status = MaritalStatus.SINGLE
 
-        return breakup_scenarios[0] if breakup_scenarios else None
+        return scenarios or None
 
     return apply
 

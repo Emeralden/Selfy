@@ -6,7 +6,7 @@ from SelfyAPI.models.character import Character, MaritalStatus
 from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.services.engine import client as engine
 
-ROMANTIC_NPC_ROLES = (NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND, NPCRole.EX)
+ROMANTIC_NPC_ROLES = (NPCRole.BOYFRIEND, NPCRole.GIRLFRIEND, NPCRole.SPOUSE, NPCRole.EX)
 
 
 def has_romantic_history(char: Character, session) -> bool:

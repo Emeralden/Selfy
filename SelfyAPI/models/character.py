@@ -118,6 +118,8 @@ class Character(SQLModel, table=True):
 
     grades: int = Field(default=50)
     university_tier: str | None = Field(default=None)
+    job_title: str | None = Field(default=None)
+    salary: int = Field(default=0)
 
     avatar_url: str | None = Field(default=None)
 

@@ -18,8 +18,8 @@ export const STAGE_META: Record<string, StageMeta> = {
   "School":     { label: "School",     icon: "school",          route: "/school" },
   "Exam-Prep":  { label: "Exam Prep",  icon: "menu_book",       route: "/exam-prep" },
   "University": { label: "University", icon: "account_balance",  route: "/university" },
-  "Adult":      { label: "Path",       icon: "trending_up" },
-  "Elder":      { label: "Path",       icon: "trending_up" },
+  "Adult":      { label: "Office",     icon: "work",             route: "/office" },
+  "Elder":      { label: "Office",     icon: "work",             route: "/office" },
 };
 
 /** Fallback for unknown stages. */
@@ -41,6 +41,7 @@ export function getSchoolStageLabel(
   stage: string,
   age?: number,
   tags?: string[],
+  jobTitle?: string | null,
 ): { label: string; icon: string } {
   if (stage === "School") {
     if (tags?.includes("School_Dropout")) return { label: "Dropped", icon: "block" };
@@ -49,6 +50,11 @@ export function getSchoolStageLabel(
       if (age <= 12) return { label: "Middle School", icon: "school" };
       return               { label: "Senior School",  icon: "domain" };
     }
+  }
+  if (stage === "Adult" || stage === "Elder") {
+    return jobTitle
+      ? { label: "Office", icon: "work" }
+      : { label: "Job Hunt", icon: "work_outline" };
   }
   const meta = getStageMeta(stage);
   return { label: meta.label, icon: meta.icon };

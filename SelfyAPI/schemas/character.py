@@ -69,6 +69,8 @@ class CharacterRead(SQLModel):
     karma: int
     grades: int
     university_tier: str | None = None
+    job_title: str | None = None
+    salary: int = 0
     avatar_url: str | None = None
     tags: list[str] = []
 

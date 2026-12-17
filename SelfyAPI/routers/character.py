@@ -1,13 +1,17 @@
 import uuid
 from typing import List
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from sqlmodel import col, select
 
-from SelfyAPI.models.npc import NPC
-from SelfyAPI.services.social import _collect_cohort_exclusions, _redis_sadd, assign_batch_avatars
+from SelfyAPI.models.character import Character, MaritalStatus
+from SelfyAPI.models.npc import NPC, NPCRole
+from SelfyAPI.services.director import embed_and_save
+from SelfyAPI.services.engine import client as engine
+from SelfyAPI.services.rate_limiter import within_limit
+from SelfyAPI.services.social import _collect_cohort_exclusions, _redis_sadd, assign_batch_avatars, spawn_adult_npc
 
-from ..dependencies import SessionDep, UserDep
+from ..dependencies import RedisDep, SessionDep, UserDep
 from ..models.character import Character
 from ..models.event import LifeEvent
 from ..schemas.character import CharacterRead
@@ -194,4 +198,74 @@ async def get_npc(char_id: uuid.UUID, npc_id: uuid.UUID, session: SessionDep):
     npc = session.exec(query).first()
     if not npc:
         raise HTTPException(status_code=404, detail="NPC not found.")
-    return npc
+    return npc
+
+
+@router.post("/{char_id}/npcs/meet")
+async def meet_someone_new(
+    char_id: uuid.UUID,
+    session: SessionDep,
+    redis: RedisDep,
+    bg_tasks: BackgroundTasks,
+):
+    """Meet a new adult Friend (rate-limited 2/yr)."""
+    char = session.get(Character, char_id)
+    if not char or not char.alive:
+        raise HTTPException(status_code=400, detail="Character not found or dead.")
+
+    res = await engine.resolve("social.meet_partner", {
+        "age":         char.age,
+        "char_gender": char.gender.value if char.gender else "Male",
+    })
+    if "error" in res:
+        raise HTTPException(status_code=res.get("status", 400), detail=res["error"])
+
+    if not await within_limit(redis, char.id, char.age, "meet_partner", 2):
+        raise HTTPException(status_code=429, detail="You've already met enough new people this year. Try next year!")
+
+    npc = await spawn_adult_npc(char, session, res, commit=False)
+    body = f"You met {npc.first_name} {npc.last_name} ({npc.age}) at a coffee spot and hit it off! 💘"
+    evt = LifeEvent(char_id=char.id, age=char.age, text=body)
+    session.add(evt)
+    session.commit()
+    bg_tasks.add_task(embed_and_save, evt.id)
+    return {"title": res["title"], "body": body, "icon": res.get("icon", "favorite")}
+
+
+@router.post("/{char_id}/npcs/rishta")
+async def arranged_rishta(
+    char_id: uuid.UUID,
+    session: SessionDep,
+    redis: RedisDep,
+    bg_tasks: BackgroundTasks,
+):
+    """Parents/Nosy Aunt arrange a rishta match (ages 22+, Single, 1/yr)."""
+    char = session.get(Character, char_id)
+    if not char or not char.alive:
+        raise HTTPException(status_code=400, detail="Character not found or dead.")
+
+    has_elders = any(
+        n.alive and n.role in (NPCRole.FATHER, NPCRole.MOTHER, NPCRole.AUNT)
+        for n in (char.npcs or [])
+    )
+    res = await engine.resolve("social.arranged_rishta", {
+        "age":               char.age,
+        "char_gender":       char.gender.value if char.gender else "Male",
+        "marital_status":    char.marital_status.value if char.marital_status else "Single",
+        "has_family_elders": has_elders,
+    })
+    if "error" in res:
+        raise HTTPException(status_code=res.get("status", 400), detail=res["error"])
+
+    if not await within_limit(redis, char.id, char.age, "arranged_rishta", 1):
+        raise HTTPException(status_code=429, detail="Your family already set up a rishta this year!")
+
+    npc = await spawn_adult_npc(char, session, res, commit=False)
+    char.marital_status = MaritalStatus.RELATIONSHIP
+    session.add(char)
+    body = f"Your family introduced you to {npc.first_name} {npc.last_name} ({npc.age}). Chai, samosas, and sparks — you're officially seeing each other! 💍"
+    evt = LifeEvent(char_id=char.id, age=char.age, text=body)
+    session.add(evt)
+    session.commit()
+    bg_tasks.add_task(embed_and_save, evt.id)
+    return {"title": res["title"], "body": body, "icon": res.get("icon", "diversity_3")}

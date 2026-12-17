@@ -31,37 +31,16 @@ from SelfyAPI.services.engine.payload import (
 from SelfyAPI.services.scenarios import enrich_event
 
 
-async def resolve_and_persist(
-    *,
-    engine_type: str,
-    engine_payload: dict,
+def apply_engine_effects(
+    result: dict,
     char: Character,
     session,
-    redis,
-    bg_tasks: BackgroundTasks,
-    # ── Optional ──────────────────────────────────────────────────────────────
+    *,
+    npc: NPC | None = None,
     apply_stats: bool = True,
     apply_tags: bool = True,
-    npc: NPC | None = None,           # pass to also apply npc_changes + persist npc
-    extra_models: list | None = None,  # any additional SQLModel objects to session.add()
-    extra_response: dict | None = None, # merged into the return dict (static values)
-    result_fields: list[str] | None = None, # engine result keys to forward to caller
-) -> dict:
-    """Call the engine, apply results, enrich text, log + persist.
-
-    Args:
-        result_fields: engine result keys to include in the response
-                       e.g. ["success", "roll", "npc_changes"]
-
-    Returns: {"title": ..., "body": ..., **extra_response, **result_fields}
-    Raises:  HTTPException(400) if engine returns an error.
-    """
-    result = await engine.resolve(engine_type, engine_payload)
-
-    if "error" in result:
-        raise HTTPException(status_code=400, detail=result["error"])
-
-    # ── Apply stat / tag / NPC changes ────────────────────────────────────────
+) -> bool:
+    """Apply stat, tag, NPC, marital, and collateral changes from an engine result."""
     if apply_stats:
         apply_stat_changes(char, result.get("stat_changes", {}))
 
@@ -91,9 +70,14 @@ async def resolve_and_persist(
 
     if apply_stats:
         marital_status = result.get("marital_status")
-        if marital_status == MaritalStatus.RELATIONSHIP.value and char.marital_status == MaritalStatus.SINGLE:
+        if marital_status == MaritalStatus.MARRIED.value:
+            char.marital_status = MaritalStatus.MARRIED
+        elif marital_status == MaritalStatus.RELATIONSHIP.value and char.marital_status == MaritalStatus.SINGLE:
             char.marital_status = MaritalStatus.RELATIONSHIP
-        elif marital_status == MaritalStatus.SINGLE.value and char.marital_status == MaritalStatus.RELATIONSHIP:
+        elif marital_status == MaritalStatus.SINGLE.value and char.marital_status in (
+            MaritalStatus.RELATIONSHIP,
+            MaritalStatus.MARRIED,
+        ):
             partner_query = select(NPC).where(
                 NPC.char_id == char.id,
                 NPC.alive == True,
@@ -129,6 +113,49 @@ async def resolve_and_persist(
                         setattr(target, stat, max(0, min(100, base + delta)))
                 session.add(target)
 
+    return npc_deleted
+
+
+async def resolve_and_persist(
+    *,
+    engine_type: str,
+    engine_payload: dict,
+    char: Character,
+    session,
+    redis,
+    bg_tasks: BackgroundTasks,
+    # ── Optional ──────────────────────────────────────────────────────────────
+    apply_stats: bool = True,
+    apply_tags: bool = True,
+    npc: NPC | None = None,           # pass to also apply npc_changes + persist npc
+    extra_models: list | None = None,  # any additional SQLModel objects to session.add()
+    extra_response: dict | None = None, # merged into the return dict (static values)
+    result_fields: list[str] | None = None, # engine result keys to forward to caller
+) -> dict:
+    """Call the engine, apply results, enrich text, log + persist.
+
+    Args:
+        result_fields: engine result keys to include in the response
+                       e.g. ["success", "roll", "npc_changes"]
+
+    Returns: {"title": ..., "body": ..., **extra_response, **result_fields}
+    Raises:  HTTPException(400) if engine returns an error.
+    """
+    result = await engine.resolve(engine_type, engine_payload)
+
+    if "error" in result:
+        raise HTTPException(status_code=400, detail=result["error"])
+
+    # ── Apply stat / tag / NPC changes ────────────────────────────────────────
+    npc_deleted = apply_engine_effects(
+        result,
+        char,
+        session,
+        npc=npc,
+        apply_stats=apply_stats,
+        apply_tags=apply_tags,
+    )
+
     # ── LLM enrichment ────────────────────────────────────────────────────────
     base_text = result.get("text", "")
     text_hash = hashlib.sha1(base_text.encode("utf-8")).hexdigest()[:8]
@@ -147,6 +174,15 @@ async def resolve_and_persist(
         text=event["text_base"],
     )
     session.add(log_entry)
+    follow_ups = (result.get("follow_up_scenarios") or []) if apply_stats else []
+    extra_events = []
+    for sc in follow_ups:
+        sc_text = sc.get("text_base", "")
+        if sc_text:
+            sc_evt = LifeEvent(char_id=char.id, age=char.age, text=sc_text)
+            session.add(sc_evt)
+            extra_events.append(sc_evt)
+
     session.add(char)
     if npc is not None and not npc_deleted:
         session.add(npc)
@@ -155,6 +191,9 @@ async def resolve_and_persist(
     session.commit()
     session.refresh(log_entry)
     bg_tasks.add_task(embed_and_save, log_entry.id)
+    for sc_evt in extra_events:
+        session.refresh(sc_evt)
+        bg_tasks.add_task(embed_and_save, sc_evt.id)
 
     # ── Return ────────────────────────────────────────────────────────────────
     response: dict[str, Any] = {
@@ -168,5 +207,5 @@ async def resolve_and_persist(
     if extra_response:
         response.update(extra_response)
     for key in (result_fields or []):
-        response[key] = result.get(key)
+        response[key] = follow_ups if key == "follow_up_scenarios" else result.get(key)
     return response

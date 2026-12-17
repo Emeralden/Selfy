@@ -403,10 +403,10 @@ export default function Page() {
                     className={`group flex-1 w-full flex flex-col items-center justify-center rounded-2xl border border-savvy/10 bg-linear-to-b from-savvy/5 to-white py-2 shadow-lg shadow-savvy/5 transition-all${hasRoute ? " active:scale-95" : " cursor-default"}`}
                   >
                     <div className="flex h-8 w-8 items-center justify-center">
-                      <span className="material-symbols-outlined text-xl text-savvy">{getSchoolStageLabel(character?.stage ?? "", character?.age, character?.tags).icon}</span>
+                      <span className="material-symbols-outlined text-xl text-savvy">{getSchoolStageLabel(character?.stage ?? "", character?.age, character?.tags, character?.job_title).icon}</span>
                     </div>
                     <div className="flex flex-col items-center gap-0.5">
-                      {getSchoolStageLabel(character?.stage ?? "", character?.age, character?.tags).label.split(" ").map((word, i) => (
+                      {getSchoolStageLabel(character?.stage ?? "", character?.age, character?.tags, character?.job_title).label.split(" ").map((word, i) => (
                         <span key={i} className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant leading-none">
                           {word}
                         </span>

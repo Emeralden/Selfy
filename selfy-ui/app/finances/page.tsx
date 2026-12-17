@@ -37,6 +37,8 @@ type Character = {
   age: number;
   stage: string;
   cash: number;
+  job_title?: string | null;
+  salary?: number;
   income?: number;
   expenses?: number;
   monthly_income?: number;
@@ -184,7 +186,7 @@ export default function FinancesPage() {
   const debts = character.debts ?? [];
 
   const cash = character.cash ?? 0;
-  const income = character.monthly_income ?? character.income ?? 0;
+  const income = character.salary ?? character.monthly_income ?? character.income ?? 0;
   const expenses = character.monthly_expenses ?? character.expenses ?? 0;
   const investmentTotal = investments.reduce((sum, item) => sum + item.current_value, 0);
   const assetTotal = assets.reduce((sum, item) => sum + item.current_value, 0);
@@ -328,6 +330,33 @@ export default function FinancesPage() {
               ))}
             </div>
           </div>
+        </section>
+
+        {/* ── Career & Salary ── */}
+        <section className="flex items-center justify-between gap-3 rounded-3xl border border-white/60 bg-white/80 px-4 py-4 shadow-sm backdrop-blur-xl">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-inner"
+              style={{ background: "rgba(14,165,233,0.12)", border: "1px solid rgba(14,165,233,0.25)" }}
+            >
+              <span className="material-symbols-outlined text-[22px] text-sky-600">work</span>
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-black tracking-tight text-slate-900">
+                {character.job_title ?? "No Active Job"}
+              </p>
+              <p className="mt-0.5 text-[11px] font-bold text-slate-400">
+                {income > 0 ? `${formatCurrency(income)}/yr · Paid on Age Up` : "Visit Office to apply for roles"}
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href="/office"
+            className="shrink-0 rounded-2xl bg-sky-50 px-3.5 py-2 text-xs font-black text-sky-700 transition hover:bg-sky-100 active:scale-95"
+          >
+            /office ↗
+          </Link>
         </section>
 
         <section className="space-y-3 pb-6">

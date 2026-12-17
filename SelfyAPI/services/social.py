@@ -186,13 +186,14 @@ async def spawn_extended(char: Character, session: SessionDep, commit: bool = Tr
         session.commit()
 
 
-async def spawn_sibling(
+async def _spawn_baby(
     char: Character,
     session: SessionDep,
     roll_res: dict,
+    role: NPCRole,
     commit: bool = False,
 ) -> NPC:
-    """Create a newborn Sibling NPC with unique first name + avatar."""
+    """Create a newborn NPC (Sibling or Child) with unique first name + avatar."""
     gender = roll_res["gender"]
     exclude_full, exclude_first, exclude_combos = await _collect_cohort_exclusions(char, session)
     names = await generate_names_batch_async(
@@ -200,24 +201,81 @@ async def spawn_sibling(
         exclude_full=exclude_full, exclude_first=exclude_first,
     )
     first_name = names[0][0]
-    sib = NPC(
+    baby = NPC(
         first_name=first_name,
         last_name=char.last_name,
         age=0,
         gender=Gender(gender),
-        role=NPCRole.SIBLING,
+        role=role,
         char_id=char.id,
         is_significant=True,
         **roll_res.get("initial_stats", {}),
     )
-    new_combos = await assign_batch_avatars(char, [sib], exclude_combos, session)
+    new_combos = await assign_batch_avatars(char, [baby], exclude_combos, session)
     await asyncio.gather(
         _redis_sadd(f"used_names:{char.id}", [f"{first_name} {char.last_name}"]),
         _redis_sadd(f"used_avatars:{char.id}", new_combos),
     )
     if commit:
         session.commit()
-    return sib
+    return baby
+
+
+async def spawn_sibling(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create a newborn Sibling NPC with unique first name + avatar."""
+    return await _spawn_baby(char, session, roll_res, NPCRole.SIBLING, commit=commit)
+
+
+async def spawn_child(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create a newborn Child NPC with unique first name + avatar."""
+    return await _spawn_baby(char, session, roll_res, NPCRole.CHILD, commit=commit)
+
+
+async def spawn_adult_npc(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create an adult Friend or Rishta Partner NPC with unique name + avatar."""
+    gender = roll_res["gender"]
+    exclude_full, exclude_first, exclude_combos = await _collect_cohort_exclusions(char, session)
+    names = await generate_names_batch_async(
+        [gender], char.country, char.state,
+        exclude_full=exclude_full, exclude_first=exclude_first,
+    )
+    first_name, last_name = names[0]
+    if roll_res.get("same_surname"):
+        last_name = char.last_name
+
+    npc = NPC(
+        first_name=first_name,
+        last_name=last_name,
+        age=int(roll_res["age"]),
+        gender=Gender(gender),
+        role=NPCRole(roll_res["role"]),
+        char_id=char.id,
+        is_significant=bool(roll_res.get("is_significant", True)),
+        **roll_res.get("initial_stats", {}),
+    )
+    new_combos = await assign_batch_avatars(char, [npc], exclude_combos, session)
+    await asyncio.gather(
+        _redis_sadd(f"used_names:{char.id}", [f"{first_name} {last_name}"]),
+        _redis_sadd(f"used_avatars:{char.id}", new_combos),
+    )
+    if commit:
+        session.commit()
+    return npc
 
 
 async def spawn_school_cohort(char: Character, session: SessionDep, num_kids: int, commit: bool = True):
@@ -271,13 +329,14 @@ async def spawn_school_cohort(char: Character, session: SessionDep, num_kids: in
         session.commit()
 
 
-async def spawn_sibling(
+async def _spawn_baby(
     char: Character,
     session: SessionDep,
     roll_res: dict,
+    role: NPCRole,
     commit: bool = False,
 ) -> NPC:
-    """Create a newborn Sibling NPC with unique first name + avatar."""
+    """Create a newborn NPC (Sibling or Child) with unique first name + avatar."""
     gender = roll_res["gender"]
     exclude_full, exclude_first, exclude_combos = await _collect_cohort_exclusions(char, session)
     names = await generate_names_batch_async(
@@ -285,24 +344,81 @@ async def spawn_sibling(
         exclude_full=exclude_full, exclude_first=exclude_first,
     )
     first_name = names[0][0]
-    sib = NPC(
+    baby = NPC(
         first_name=first_name,
         last_name=char.last_name,
         age=0,
         gender=Gender(gender),
-        role=NPCRole.SIBLING,
+        role=role,
         char_id=char.id,
         is_significant=True,
         **roll_res.get("initial_stats", {}),
     )
-    new_combos = await assign_batch_avatars(char, [sib], exclude_combos, session)
+    new_combos = await assign_batch_avatars(char, [baby], exclude_combos, session)
     await asyncio.gather(
         _redis_sadd(f"used_names:{char.id}", [f"{first_name} {char.last_name}"]),
         _redis_sadd(f"used_avatars:{char.id}", new_combos),
     )
     if commit:
         session.commit()
-    return sib
+    return baby
+
+
+async def spawn_sibling(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create a newborn Sibling NPC with unique first name + avatar."""
+    return await _spawn_baby(char, session, roll_res, NPCRole.SIBLING, commit=commit)
+
+
+async def spawn_child(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create a newborn Child NPC with unique first name + avatar."""
+    return await _spawn_baby(char, session, roll_res, NPCRole.CHILD, commit=commit)
+
+
+async def spawn_adult_npc(
+    char: Character,
+    session: SessionDep,
+    roll_res: dict,
+    commit: bool = False,
+) -> NPC:
+    """Create an adult Friend or Rishta Partner NPC with unique name + avatar."""
+    gender = roll_res["gender"]
+    exclude_full, exclude_first, exclude_combos = await _collect_cohort_exclusions(char, session)
+    names = await generate_names_batch_async(
+        [gender], char.country, char.state,
+        exclude_full=exclude_full, exclude_first=exclude_first,
+    )
+    first_name, last_name = names[0]
+    if roll_res.get("same_surname"):
+        last_name = char.last_name
+
+    npc = NPC(
+        first_name=first_name,
+        last_name=last_name,
+        age=int(roll_res["age"]),
+        gender=Gender(gender),
+        role=NPCRole(roll_res["role"]),
+        char_id=char.id,
+        is_significant=bool(roll_res.get("is_significant", True)),
+        **roll_res.get("initial_stats", {}),
+    )
+    new_combos = await assign_batch_avatars(char, [npc], exclude_combos, session)
+    await asyncio.gather(
+        _redis_sadd(f"used_names:{char.id}", [f"{first_name} {last_name}"]),
+        _redis_sadd(f"used_avatars:{char.id}", new_combos),
+    )
+    if commit:
+        session.commit()
+    return npc
 
 
 def purge_npcs(char: Character, session: SessionDep, commit: bool = True):

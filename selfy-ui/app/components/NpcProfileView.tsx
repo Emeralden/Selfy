@@ -62,7 +62,7 @@ export default function NpcProfileView({
   });
 
   const { data: actions = [], isLoading: isActionsLoading } = useQuery<PhaseAction[]>({
-    queryKey: ["npc-actions", charId, npcId],
+    queryKey: ["npc-actions", charId, npcId, npc?.age],
     queryFn: async () => (await apiClient.get(`/npc/${charId}/${npcId}/actions`)).data,
     enabled: !!charId && !!npcId && !!npc,
   });

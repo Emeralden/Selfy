@@ -152,6 +152,8 @@ async def process_graduation(char: Character, log_memory) -> list[dict]:
     for tag in res.get("tags_add", []):
         _add_tag(char, tag)
     char.cash += res.get("cash_delta", 0)
+    char.job_title = res.get("job_title")
+    char.salary = int(res.get("salary", 0) or 0)
     _bump(char, res.get("stat_deltas", {}))
     _apply_npc_group_deltas(char, res.get("npc_deltas", {}))
 

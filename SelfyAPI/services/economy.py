@@ -180,6 +180,7 @@ async def process_yearly_economy(char: Character, session, log_memory) -> list[d
     res = await engine.resolve("economy.yearly", {
         "age":                  char.age,
         "cash":                 char.cash,
+        "salary":               char.salary,
         "grades":               char.grades,
         "discipline":           char.discipline,
         "tags":                 list(char.tags or []),

@@ -66,6 +66,9 @@ export default function ScenarioCard() {
         });
         queryClient.invalidateQueries({ queryKey: ["character", charId] });
         queryClient.invalidateQueries({ queryKey: ["events", charId] });
+        queryClient.invalidateQueries({ queryKey: ["npcs", charId] });
+        queryClient.invalidateQueries({ queryKey: ["npc", charId] });
+        queryClient.invalidateQueries({ queryKey: ["npc-actions", charId] });
         if (res.data?.body) {
           showPopup(res.data.body, res.data.title, res.data.icon);
         } else {

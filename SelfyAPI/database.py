@@ -20,6 +20,10 @@ def create_db_and_tables():
     if engine.dialect.name == "postgresql":
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.execute(text("ALTER TYPE npcrole ADD VALUE IF NOT EXISTS 'Sibling'"))
+            conn.execute(text("ALTER TYPE npcrole ADD VALUE IF NOT EXISTS 'Child'"))
+            conn.execute(text("ALTER TYPE npcrole ADD VALUE IF NOT EXISTS 'Spouse'"))
+            conn.execute(text("ALTER TABLE character ADD COLUMN IF NOT EXISTS job_title VARCHAR"))
+            conn.execute(text("ALTER TABLE character ADD COLUMN IF NOT EXISTS salary INTEGER NOT NULL DEFAULT 0"))
 
 def get_session():
     with sqlmodel.Session(engine, expire_on_commit=False) as session:

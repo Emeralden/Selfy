@@ -40,11 +40,13 @@ def _get_char_and_npc(
 def _available_payload(char: Character, npc: NPC) -> dict:
     """Build the engine payload for npc.available checks."""
     return {
-        "npc_role":    npc.role.value,
-        "npc_gender":  npc.gender.value if npc.gender else "Male",
-        "age":         char.age,
-        "tags":        list(char.tags or []),
-        "char_gender": char.gender.value if char.gender else "Male",
+        "npc_role":            npc.role.value,
+        "npc_gender":          npc.gender.value if npc.gender else "Male",
+        "npc_age":             npc.age,
+        "age":                 char.age,
+        "tags":                list(char.tags or []),
+        "char_gender":         char.gender.value if char.gender else "Male",
+        "char_marital_status": char.marital_status.value if char.marital_status else "Single",
     }
 
 
@@ -86,6 +88,11 @@ async def interact(
         redis, char_id, char.age, f"npc:{npc_id}:{action_name}", action_meta["yearly_limit"]
     )
 
+    has_parents = any(
+        n.alive and n.role in (NPCRole.FATHER, NPCRole.MOTHER)
+        for n in (char.npcs or [])
+    )
+
     return await resolve_and_persist(
         engine_type="npc.resolve",
         engine_payload={
@@ -93,6 +100,7 @@ async def interact(
             "npc_role":     npc.role.value,
             "char":         char_state(char),
             "npc":          npc_state(npc),
+            "has_parents":  has_parents,
             "force_result": force_result,
         },
         char=char,
@@ -100,6 +108,7 @@ async def interact(
         redis=redis,
         bg_tasks=bg_tasks,
         apply_stats=stats_apply,
+        apply_tags=stats_apply,
         npc=npc if stats_apply else None,
-        result_fields=["success", "roll", "npc_changes", "role_change"],
+        result_fields=["success", "roll", "npc_changes", "role_change", "follow_up_scenarios"],
     )

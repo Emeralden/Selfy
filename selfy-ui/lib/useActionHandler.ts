@@ -22,6 +22,7 @@ interface ActionResult {
   body: string;
   deleted?: boolean;
   unfriend?: boolean;
+  follow_up_scenarios?: any[];
 }
 
 interface ActionErrorBody {
@@ -73,6 +74,9 @@ export function useActionHandler({
 
     onSuccess: (data) => {
       showPopup(data.body, data.title, popupIcon);
+      if (data.follow_up_scenarios?.length) {
+        usePopupStore.getState().enqueueScenarios(data.follow_up_scenarios);
+      }
       queryClient.invalidateQueries({ queryKey: ["character", charId] });
       for (const key of extraInvalidate) {
         queryClient.invalidateQueries({ queryKey: key });

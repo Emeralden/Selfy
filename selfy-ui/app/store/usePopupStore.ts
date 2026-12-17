@@ -7,7 +7,7 @@ export interface ScenarioChoice {
   variant?: 'primary' | 'danger' | 'muted';
 }
 
-export type EventSource = 'ambient' | 'scripted';
+export type EventSource = 'ambient' | 'scripted' | 'marriage_approval';
 
 interface PopupState {
   message: string | null;

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
 import Header from "../components/Header";
 import { useCharacterStore } from "../store/useCharacterStore";
+import { usePopupStore } from "../store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
 
 type Gender = "Male" | "Female" | string;
@@ -15,6 +17,7 @@ type NPC = {
   last_name: string;
   gender: Gender;
   role: string;
+  alive?: boolean;
   is_significant: boolean;
   avatar_url?: string | null;
 };
@@ -57,6 +60,13 @@ const SECTION_TONES: Record<string, SectionTone> = {
     bg: "linear-gradient(135deg, #FFF1F2, #FFE4E6)",
     glow: "rgba(225,29,72,0.16)",
   },
+  children: {
+    title: "CHILDREN",
+    icon: "child_care",
+    color: "#0EA5E9",
+    bg: "linear-gradient(135deg, #F0F9FF, #E0F2FE)",
+    glow: "rgba(14,165,233,0.16)",
+  },
   extended: {
     title: "EXTENDED",
     icon: "diversity_3",
@@ -77,6 +87,8 @@ const INTIMACY_ROLES = new Set([
 ]);
 
 const FAMILY_ROLES = new Set(["father", "mother", "parent", "sibling"]);
+
+const CHILD_ROLES = new Set(["child"]);
 
 const FRIEND_ROLES = new Set([
   "friend",
@@ -218,8 +230,16 @@ function SocialSection({
 }
 
 export default function SocialPage() {
+  const queryClient = useQueryClient();
+  const showPopup = usePopupStore((s) => s.showPopup);
   const rawCharId = useCharacterStore((s) => s.charId);
   const charId = rawCharId ?? "";
+
+  const { data: character } = useQuery({
+    queryKey: ["character", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
+    enabled: !!rawCharId,
+  });
 
   const { data: npcs = [], isLoading: npcsQueryLoading } = useQuery<NPC[]>({
     queryKey: ["npcs", charId],
@@ -227,13 +247,30 @@ export default function SocialPage() {
     enabled: !!rawCharId,
   });
 
+  const socialActionMutation = useMutation<{ title: string; body: string; icon?: string }, Error, "meet" | "rishta">({
+    mutationFn: async (kind) => (await apiClient.post(`/character/${charId}/npcs/${kind}`)).data,
+    onSuccess: (res) => {
+      showPopup(res.body, res.title, res.icon ?? "favorite");
+      queryClient.invalidateQueries({ queryKey: ["npcs", charId] });
+      queryClient.invalidateQueries({ queryKey: ["character", charId] });
+      queryClient.invalidateQueries({ queryKey: ["events", charId] });
+    },
+    onError: (err) => {
+      const detail = (err as AxiosError<{ detail?: string }>).response?.data?.detail;
+      showPopup(detail ?? "Could not complete action.", "Oops!", "error");
+    },
+  });
+
   const isLoading = !rawCharId || npcsQueryLoading;
 
-  const { intimacy, family, friends, exes, extended } = useMemo(() => {
-    const significant = npcs.filter((npc) => npc.is_significant);
+  const { intimacy, children, family, friends, exes, extended } = useMemo(() => {
+    const significant = npcs.filter((npc) => npc.is_significant && npc.alive !== false);
 
     const intimacyList = significant.filter((npc) =>
       INTIMACY_ROLES.has(normalizeRole(npc.role)),
+    );
+    const childrenList = significant.filter((npc) =>
+      CHILD_ROLES.has(normalizeRole(npc.role)),
     );
     const familyList = significant.filter((npc) =>
       FAMILY_ROLES.has(normalizeRole(npc.role)),
@@ -248,6 +285,7 @@ export default function SocialPage() {
       const role = normalizeRole(npc.role);
       return (
         !INTIMACY_ROLES.has(role) &&
+        !CHILD_ROLES.has(role) &&
         !FAMILY_ROLES.has(role) &&
         !FRIEND_ROLES.has(role) &&
         !EX_ROLES.has(role)
@@ -256,6 +294,7 @@ export default function SocialPage() {
 
     return {
       intimacy: intimacyList,
+      children: childrenList,
       family: familyList,
       friends: friendsList,
       exes: exesList,
@@ -296,8 +335,38 @@ export default function SocialPage() {
           </div>
         </header>
 
+        {character && character.age >= 18 && (
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              id="social-meet-btn"
+              disabled={socialActionMutation.isPending}
+              onClick={() => socialActionMutation.mutate("meet")}
+              className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-indigo-200/70 bg-indigo-50/80 px-4 py-3 text-xs font-black text-indigo-700 shadow-xs transition active:scale-95 disabled:opacity-50"
+            >
+              <span>💘</span> Meet Someone New
+            </button>
+
+            {character.age >= 22 && character.marital_status === "Single" && (
+              <button
+                type="button"
+                id="social-rishta-btn"
+                disabled={socialActionMutation.isPending}
+                onClick={() => socialActionMutation.mutate("rishta")}
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-pink-200/70 bg-pink-50/80 px-4 py-3 text-xs font-black text-pink-700 shadow-xs transition active:scale-95 disabled:opacity-50"
+              >
+                <span>💍</span> Arranged Rishta
+              </button>
+            )}
+          </div>
+        )}
+
         {intimacy.length > 0 && (
           <SocialSection tone={SECTION_TONES.intimacy} npcs={intimacy} />
+        )}
+
+        {children.length > 0 && (
+          <SocialSection tone={SECTION_TONES.children} npcs={children} />
         )}
 
         <SocialSection

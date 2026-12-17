@@ -12,7 +12,8 @@ from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.services.director import embed_and_save
 from SelfyAPI.services.engine import client as engine
 from SelfyAPI.services.engine.dispatcher import emit_age_up
-from SelfyAPI.services.engine.payload import apply_stat_changes, char_state
+from SelfyAPI.services.engine.payload import char_state, npc_state
+from SelfyAPI.services.engine.pipeline import apply_engine_effects
 from SelfyAPI.services.naming import generate_name_async, get_states as svc_get_states
 
 from ..dependencies import RedisDep, SessionDep, UserDep
@@ -158,7 +159,7 @@ async def age_up(char_id: uuid.UUID, session: SessionDep, redis: RedisDep, bg_ta
 
 
 class EventChoiceBody(BaseModel):
-    source: Literal["ambient", "scripted"]
+    source: Literal["ambient", "scripted", "marriage_approval"]
     event_id: str
     choice_id: str
 
@@ -170,29 +171,47 @@ async def resolve_event_choice(
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
-    """Resolve an interactive scripted or ambient event choice from ScenarioCard."""
+    """Resolve an interactive scripted, ambient, or marriage-approval choice from ScenarioCard."""
     char = session.get(Character, char_id)
     if not char:
         raise HTTPException(status_code=404, detail="Character not found.")
     if not char.alive:
         raise HTTPException(status_code=400, detail="Character is dead.")
 
-    engine_type = "ambient.resolve" if body.source == "ambient" else "script.resolve_event_choice"
-    res = await engine.resolve(engine_type, {
-        "event_id":  body.event_id,
-        "choice_id": body.choice_id,
-        **char_state(char),
-    })
+    target_npc = None
+    if body.source == "marriage_approval":
+        pending_tag = next((t for t in (char.tags or []) if t.startswith("Proposal_Pending:")), None)
+        if not pending_tag:
+            raise HTTPException(status_code=400, detail="No pending marriage approval.")
+        npc_id_str = pending_tag.split(":", 1)[1]
+        try:
+            target_npc = session.get(NPC, uuid.UUID(npc_id_str))
+        except ValueError:
+            target_npc = None
+        if not target_npc or target_npc.char_id != char.id:
+            raise HTTPException(status_code=404, detail="Partner not found.")
+
+        char.tags = [t for t in (char.tags or []) if not t.startswith("Proposal_Pending:")]
+        res = await engine.resolve("social.marriage_approval_choice", {
+            "choice_id": body.choice_id,
+            "char":      char_state(char),
+            "npc":       npc_state(target_npc),
+        })
+    else:
+        engine_type = "ambient.resolve" if body.source == "ambient" else "script.resolve_event_choice"
+        res = await engine.resolve(engine_type, {
+            "event_id":  body.event_id,
+            "choice_id": body.choice_id,
+            **char_state(char),
+        })
+
     if "error" in res:
         raise HTTPException(status_code=400, detail=res["error"])
 
-    apply_stat_changes(char, res.get("stat_changes", {}))
-    existing_tags = list(char.tags or [])
-    for tag in res.get("tags_granted", []):
-        if tag not in existing_tags:
-            existing_tags.append(tag)
-    char.tags = existing_tags
+    npc_deleted = apply_engine_effects(res, char, session, npc=target_npc)
     session.add(char)
+    if target_npc is not None and not npc_deleted:
+        session.add(target_npc)
 
     outcome_text = res.get("text", "")
     if outcome_text:
