@@ -24,6 +24,7 @@ def create_db_and_tables():
             conn.execute(text("ALTER TYPE npcrole ADD VALUE IF NOT EXISTS 'Spouse'"))
             conn.execute(text("ALTER TABLE character ADD COLUMN IF NOT EXISTS job_title VARCHAR"))
             conn.execute(text("ALTER TABLE character ADD COLUMN IF NOT EXISTS salary INTEGER NOT NULL DEFAULT 0"))
+            conn.execute(text("ALTER TABLE character ADD COLUMN IF NOT EXISTS game_state JSONB NOT NULL DEFAULT '{}'::jsonb"))
 
 def get_session():
     with sqlmodel.Session(engine, expire_on_commit=False) as session:

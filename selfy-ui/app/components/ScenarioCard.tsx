@@ -3,33 +3,41 @@
 import { usePopupStore } from "../store/usePopupStore";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiClient } from "@/lib/apiClient";
 
 export default function ScenarioCard() {
-  const { message, title, icon, choices, onChoice, eventId, eventSource, showPopup, clearPopup } =
-    usePopupStore();
+  const {
+    message,
+    title,
+    icon,
+    choices,
+    onChoice,
+    eventId,
+    npcId,
+    blocking,
+    clearPopup,
+    enqueueScenarios,
+  } = usePopupStore();
   const charId = useCharacterStore((s) => s.charId);
   const queryClient = useQueryClient();
-  const router = useRouter();
   const cardRef = useRef<HTMLDivElement>(null);
   const [showHint, setShowHint] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const hasChoices = choices && choices.length > 0;
 
-  // Close on Escape
+  // Close on Escape (only for non-blocking popups without required choices)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleDismiss();
+      if (e.key === "Escape" && !(blocking && hasChoices)) {
+        clearPopup();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [message]);
+  }, [message, blocking, hasChoices, clearPopup]);
 
-  // Show "Tap anywhere" hint after 10s — only for simple (no-choice) popups
   useEffect(() => {
     if (!message || hasChoices) {
       setShowHint(false);
@@ -42,13 +50,6 @@ export default function ScenarioCard() {
 
   if (!message) return null;
 
-  const handleDismiss = () => {
-    clearPopup();
-    if (!hasChoices) {
-      router.push("/");
-    }
-  };
-
   const handleChoice = async (slug: string) => {
     if (submitting) return;
     if (onChoice) {
@@ -56,23 +57,38 @@ export default function ScenarioCard() {
       onChoice(slug);
       return;
     }
-    if (eventId && eventSource && charId) {
+    if (eventId && charId) {
       setSubmitting(true);
       try {
-        const res = await apiClient.post(`/life/${charId}/event-choice`, {
-          source: eventSource,
+        const res = await apiClient.post(`/life/${charId}/prompt-choice`, {
           event_id: eventId,
           choice_id: slug,
+          ...(npcId ? { npc_id: npcId } : {}),
         });
-        queryClient.invalidateQueries({ queryKey: ["character", charId] });
-        queryClient.invalidateQueries({ queryKey: ["events", charId] });
-        queryClient.invalidateQueries({ queryKey: ["npcs", charId] });
-        queryClient.invalidateQueries({ queryKey: ["npc", charId] });
-        queryClient.invalidateQueries({ queryKey: ["npc-actions", charId] });
-        if (res.data?.body) {
-          showPopup(res.data.body, res.data.title, res.data.icon);
-        } else {
-          clearPopup();
+        for (const key of [
+          ["character", charId],
+          ["events", charId],
+          ["npcs", charId],
+          ["npc", charId],
+          ["npc-actions", charId],
+          ["exam-rank", charId],
+          ["exam-actions", charId],
+          ["university-standing", charId],
+        ]) {
+          queryClient.invalidateQueries({ queryKey: key });
+        }
+        clearPopup();
+        if (res.data?.scenarios?.length) {
+          enqueueScenarios(res.data.scenarios);
+        } else if (res.data?.body) {
+          enqueueScenarios([
+            {
+              title: res.data.title,
+              text_base: res.data.body,
+              icon: res.data.icon,
+              choices: [],
+            },
+          ]);
         }
       } catch {
         clearPopup();
@@ -94,16 +110,13 @@ export default function ScenarioCard() {
   };
 
   return (
-    /* ── Backdrop — tap anywhere dismisses simple popup ── */
     <div
       className="fixed inset-0 z-100 flex items-center justify-center p-6"
       style={{ backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
-      onClick={hasChoices ? undefined : handleDismiss}
+      onClick={hasChoices ? undefined : clearPopup}
     >
-      {/* Dark vignette */}
       <div className="absolute inset-0 bg-slate-950/30 vignette-overlay" />
 
-      {/* Card */}
       <div
         ref={cardRef}
         onClick={(e) => e.stopPropagation()}
@@ -116,17 +129,13 @@ export default function ScenarioCard() {
           "animate-in zoom-in-95 fade-in duration-200",
         ].join(" ")}
       >
-        {/* ── Top gradient strip ── */}
         <div className="h-1 w-full bg-linear-to-r from-violet-500 via-primary to-purple-400 rounded-t-4xl" />
 
         <div className="px-6 pt-6 pb-5">
-          {/* Icon bubble */}
           <div className="flex justify-center mb-4">
             <div
               className="flex h-14 w-14 items-center justify-center rounded-2xl shadow-inner"
-              style={{
-                background: "linear-gradient(135deg, #EDE9FE 0%, #DDD6FE 100%)",
-              }}
+              style={{ background: "linear-gradient(135deg, #EDE9FE 0%, #DDD6FE 100%)" }}
             >
               <span
                 className="material-symbols-outlined text-[28px] text-primary"
@@ -137,26 +146,20 @@ export default function ScenarioCard() {
             </div>
           </div>
 
-          {/* Title */}
           <h3 className="text-center text-[22px] font-black tracking-tight text-on-surface leading-tight mb-2">
             {title}
           </h3>
 
-          {/* Body text */}
           <p className="text-center text-[14px] leading-relaxed text-on-surface-variant font-medium px-1">
             {message}
           </p>
         </div>
 
-        {/* ── Choices variant ── */}
         {hasChoices ? (
           <div className="px-5 pb-5 pt-0 flex flex-col gap-2.5">
             <div
               className="h-px w-full mb-1"
-              style={{
-                background:
-                  "linear-gradient(to right, transparent, #E2E8F0, transparent)",
-              }}
+              style={{ background: "linear-gradient(to right, transparent, #E2E8F0, transparent)" }}
             />
             {choices.map((choice) => (
               <button
@@ -187,7 +190,6 @@ export default function ScenarioCard() {
             ))}
           </div>
         ) : (
-          /* ── Simple variant: delayed "tap anywhere" hint ── */
           <div
             className={[
               "flex justify-center pb-5 pt-0 transition-all duration-500",

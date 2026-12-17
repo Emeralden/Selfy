@@ -9,8 +9,9 @@ class Settings(BaseSettings):
     selfy_gemini_model: str = "gemini-flash-lite-latest"
     selfy_embedding_model: str = "gemini-embedding-2"
     env_state: str = "prod"
-    engine_url: str = "http://localhost:8001"
-    engine_api_key: str = "dev-key"
+    avatar_provider: str = "figma"
+    avatar_base_url: str = "http://localhost:8000"
+    figma_token: str = ""
 
     class Config:
         env_file = ".env"

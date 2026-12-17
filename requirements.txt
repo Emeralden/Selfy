@@ -15,3 +15,4 @@ httpx
 alembic
 numpy
 pgvector
+pyyaml

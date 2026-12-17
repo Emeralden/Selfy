@@ -16,6 +16,18 @@ class FloatVector(types.TypeDecorator):
         self._dim = dim
         super().__init__(dim)
 
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(Vector(self._dim))
+        return dialect.type_descriptor(types.JSON())
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if dialect.name != "postgresql" and isinstance(value, np.ndarray):
+            return value.tolist()
+        return value
+
     def process_result_value(self, value, dialect):
         if value is None:
             return None

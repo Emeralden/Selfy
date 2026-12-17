@@ -76,28 +76,13 @@ const SECTION_TONES: Record<string, SectionTone> = {
   },
 };
 
-const INTIMACY_ROLES = new Set([
-  "girlfriend",
-  "boyfriend",
-  "spouse",
-  "wife",
-  "husband",
-  "fiance",
-  "fiancee"
-]);
+const INTIMACY_ROLES = new Set(["girlfriend", "boyfriend", "spouse"]);
 
-const FAMILY_ROLES = new Set(["father", "mother", "parent", "sibling"]);
+const FAMILY_ROLES = new Set(["father", "mother", "sibling"]);
 
 const CHILD_ROLES = new Set(["child"]);
 
-const FRIEND_ROLES = new Set([
-  "friend",
-  "best_friend",
-  "best friend",
-  "classmate",
-  "school friend",
-  "college friend",
-]);
+const FRIEND_ROLES = new Set(["friend", "best_friend", "classmate"]);
 
 const EX_ROLES = new Set(["ex"]);
 

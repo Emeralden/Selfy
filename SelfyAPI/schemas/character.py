@@ -1,3 +1,4 @@
+from typing import Any
 import uuid
 
 from pydantic import ConfigDict
@@ -73,6 +74,7 @@ class CharacterRead(SQLModel):
     salary: int = 0
     avatar_url: str | None = None
     tags: list[str] = []
+    game_state: dict[str, Any] = {}
 
     investments: list[InvestmentRead] = []
     assets: list[AssetRead] = []

@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
+import PhaseHeader from "@/app/components/PhaseHeader";
+import LoadingScreen from "@/app/components/LoadingScreen";
 import ChoicePicker from "@/app/components/ChoicePicker";
+import { ActionList } from "@/app/components/ActionCard";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
-import { THEME_MAP, DEFAULT_THEME } from "@/lib/themeMap";
 
 type Gender = "Male" | "Female" | string;
 
@@ -26,21 +28,10 @@ type NPC = {
   avatar_url?: string | null;
 };
 
-function genderColor(gender: Gender): string {
-  return gender === "Female" ? "#FF007F" : "#1D4ED8";
-}
-
-function genderTint(gender: Gender): string {
-  return gender === "Female" ? "rgba(255,0,127,0.08)" : "rgba(29,78,216,0.08)";
-}
-
-function genderDark(gender: Gender): string {
-  return gender === "Female" ? "#531846" : "#0F172A";
-}
-
-function clampStat(value: number): number {
-  return Math.max(0, Math.min(100, value ?? 0));
-}
+const genderColor = (g: Gender) => (g === "Female" ? "#FF007F" : "#1D4ED8");
+const genderTint = (g: Gender) => (g === "Female" ? "rgba(255,0,127,0.08)" : "rgba(29,78,216,0.08)");
+const genderDark = (g: Gender) => (g === "Female" ? "#531846" : "#0F172A");
+const clampStat = (v: number) => Math.max(0, Math.min(100, v ?? 0));
 
 export default function NpcProfileView({
   npcId,
@@ -62,35 +53,30 @@ export default function NpcProfileView({
   });
 
   const { data: actions = [], isLoading: isActionsLoading } = useQuery<PhaseAction[]>({
-    queryKey: ["npc-actions", charId, npcId, npc?.age],
+    queryKey: ["npc-actions", charId, npcId, npc?.age, npc?.role],
     queryFn: async () => (await apiClient.get(`/npc/${charId}/${npcId}/actions`)).data,
     enabled: !!charId && !!npcId && !!npc,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } =
-    useActionHandler({
-      phase:           "npc",
-      charId,
-      endpoint:        `/npc/${charId}/${npcId}/interact`,
-      popupIcon:       headerIcon,
-      extraInvalidate: [
-        ["npc", charId, npcId],
-        ["npcs", charId],
-        ["npc-actions", charId, npcId],
-      ],
-      onSuccess: (data) => {
-        if (data.deleted || (data.unfriend && backHref === "/social")) {
-          router.replace(backHref);
-        }
-      },
-    });
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+    phase: "npc",
+    charId,
+    endpoint: `/npc/${charId}/${npcId}/interact`,
+    popupIcon: headerIcon,
+    extraInvalidate: [
+      ["npc", charId, npcId],
+      ["npcs", charId],
+      ["npc-actions", charId, npcId],
+    ],
+    onSuccess: (data) => {
+      if (data.deleted || (data.unfriend && backHref === "/social")) {
+        router.replace(backHref);
+      }
+    },
+  });
 
   if (isLoading || !charId) {
-    return (
-      <div className="flex h-dvh items-center justify-center bg-[#FAFBFF]">
-        <h1 className="animate-pulse text-xl font-black text-primary">Loading...</h1>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (!npc) {
@@ -125,8 +111,8 @@ export default function NpcProfileView({
 
   const statRows = [
     { label: "Affection", value: clampStat(npc.affection), color: accent },
-    { label: "Trust",     value: clampStat(npc.trust),     color: accent },
-    { label: "Respect",   value: clampStat(npc.respect),   color: accent },
+    { label: "Trust", value: clampStat(npc.trust), color: accent },
+    { label: "Respect", value: clampStat(npc.respect), color: accent },
     ...(showResentment
       ? [{ label: "Resentment", value: clampStat(npc.resentment ?? 0), color: "#EF4444" }]
       : []),
@@ -147,34 +133,7 @@ export default function NpcProfileView({
         <Header />
 
         <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-            <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
-            <div className="relative flex items-center justify-center">
-              <Link href={backHref} className="absolute left-0">
-                <button
-                  type="button"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
-                >
-                  <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-                </button>
-              </Link>
-
-              <div className="min-w-0 px-12 text-center">
-                <h1 className="truncate text-2xl font-black tracking-tight text-slate-800/95">
-                  {roleLabel}
-                </h1>
-              </div>
-
-              <div
-                className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
-                style={{ background: genderTint(npc.gender), border: `1px solid ${accent}18` }}
-              >
-                <span className="material-symbols-outlined text-lg" style={{ color: accent }}>
-                  {headerIcon}
-                </span>
-              </div>
-            </div>
-          </header>
+          <PhaseHeader title={roleLabel} icon={headerIcon} backHref={backHref} accentColor={accent} />
 
           <section className="rounded-[24px] border border-slate-100 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-4">
@@ -184,11 +143,7 @@ export default function NpcProfileView({
               >
                 {npc.avatar_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={npc.avatar_url}
-                    alt={`${npc.first_name} avatar`}
-                    className="h-full w-full object-cover"
-                  />
+                  <img src={npc.avatar_url} alt={`${npc.first_name} avatar`} className="h-full w-full object-cover" />
                 ) : (
                   <span className="material-symbols-outlined text-[38px]" style={{ color: accent }}>
                     person
@@ -197,10 +152,7 @@ export default function NpcProfileView({
               </div>
 
               <div className="min-w-0 flex-1">
-                <h2
-                  className="truncate text-[20px] font-black tracking-tight"
-                  style={{ color: darkText }}
-                >
+                <h2 className="truncate text-[20px] font-black tracking-tight" style={{ color: darkText }}>
                   {`${npc.first_name} ${npc.last_name}`.trim()}
                 </h2>
                 <p className="mt-0.5 text-[11px] font-semibold text-slate-400">Age {npc.age}</p>
@@ -225,49 +177,7 @@ export default function NpcProfileView({
             </div>
           </section>
 
-          {actions.length > 0 && (
-            <div className="flex flex-col gap-3 pb-6">
-              {actions.map((action) => {
-                const t = THEME_MAP[action.theme] ?? DEFAULT_THEME;
-                return (
-                  <button
-                    key={action.id}
-                    id={`npc-action-${action.id}`}
-                    type="button"
-                    onClick={() => handleAction(action)}
-                    disabled={isPending}
-                    className="group flex w-full items-center gap-4 overflow-hidden rounded-3xl px-4 py-4 transition-all duration-200 active:scale-[0.98] disabled:opacity-60"
-                    style={{
-                      background: t.bg,
-                      boxShadow: `0 4px 20px -4px ${t.glow}, inset 0 1px 0 rgba(255,255,255,0.8)`,
-                      border: `1.5px solid ${t.color}22`,
-                    }}
-                  >
-                    <div
-                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform duration-200 group-hover:scale-110 group-active:scale-90"
-                      style={{ background: `${t.color}18`, border: `1.5px solid ${t.color}30` }}
-                    >
-                      {action.emoji}
-                    </div>
-                    <div className="min-w-0 flex-1 text-left">
-                      <p className="truncate text-[15px] font-black tracking-tight text-slate-800">
-                        {action.label}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-400">
-                        {action.description}
-                      </p>
-                    </div>
-                    <span
-                      className="material-symbols-outlined text-[20px] transition-transform duration-200 group-hover:translate-x-0.5"
-                      style={{ color: `${t.color}99` }}
-                    >
-                      chevron_right
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <ActionList actions={actions} onSelect={handleAction} disabled={isPending} idPrefix="npc-action" />
 
           {!isActionsLoading && actions.length === 0 && (
             <div className="rounded-3xl border border-slate-100 bg-white px-4 py-8 text-center text-[13px] font-bold text-slate-400 shadow-xs">

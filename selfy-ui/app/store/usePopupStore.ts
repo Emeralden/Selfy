@@ -1,13 +1,23 @@
-import { create } from 'zustand';
+import { create } from "zustand";
 
 export interface ScenarioChoice {
   label: string;
   slug: string;
   icon?: string;
-  variant?: 'primary' | 'danger' | 'muted';
+  variant?: "primary" | "danger" | "muted";
 }
 
-export type EventSource = 'ambient' | 'scripted' | 'marriage_approval';
+export interface QueuedScenario {
+  id?: string;
+  event_id?: string;
+  title?: string;
+  text_base?: string;
+  text?: string;
+  icon?: string;
+  choices?: ScenarioChoice[];
+  blocking?: boolean;
+  npc_id?: string | null;
+}
 
 interface PopupState {
   message: string | null;
@@ -16,12 +26,10 @@ interface PopupState {
   choices: ScenarioChoice[];
   onChoice: ((slug: string) => void) | null;
   eventId: string | null;
-  eventSource: EventSource | null;
+  npcId: string | null;
+  blocking: boolean;
 
-  // Simple text popup (backward compat)
   showPopup: (msg: string, title?: string, icon?: string) => void;
-
-  // Scenario card with choices
   showScenario: (
     title: string,
     msg: string,
@@ -30,23 +38,37 @@ interface PopupState {
     icon?: string
   ) => void;
 
-  queue: any[];
-  enqueueScenarios: (scenarios: any[]) => void;
-
+  queue: QueuedScenario[];
+  enqueueScenarios: (scenarios: QueuedScenario[]) => void;
   clearPopup: () => void;
+}
+
+function _toActive(sc: QueuedScenario) {
+  return {
+    title: sc.title || "Event",
+    message: sc.text_base ?? sc.text ?? "",
+    choices: sc.choices || [],
+    icon: sc.icon || "auto_awesome",
+    eventId: sc.event_id ?? sc.id ?? null,
+    npcId: sc.npc_id ?? null,
+    blocking: Boolean(sc.blocking),
+    onChoice: null,
+  };
 }
 
 export const usePopupStore = create<PopupState>((set, get) => ({
   message: null,
-  title: 'Popup',
-  icon: 'notifications',
+  title: "Popup",
+  icon: "notifications",
   choices: [],
   onChoice: null,
   eventId: null,
-  eventSource: null,
+  npcId: null,
+  blocking: false,
   queue: [],
 
-  showPopup: (msg, title = 'Popup', icon = 'notifications') =>
+  showPopup: (msg, title = "Popup", icon = "notifications") => {
+    if (!msg) return;
     set({
       message: msg,
       title,
@@ -54,10 +76,12 @@ export const usePopupStore = create<PopupState>((set, get) => ({
       choices: [],
       onChoice: null,
       eventId: null,
-      eventSource: null,
-    }),
+      npcId: null,
+      blocking: false,
+    });
+  },
 
-  showScenario: (title, msg, choices, onChoice, icon = 'auto_awesome') =>
+  showScenario: (title, msg, choices, onChoice, icon = "auto_awesome") =>
     set({
       message: msg,
       title,
@@ -65,26 +89,26 @@ export const usePopupStore = create<PopupState>((set, get) => ({
       choices,
       onChoice,
       eventId: null,
-      eventSource: null,
+      npcId: null,
+      blocking: false,
     }),
 
   enqueueScenarios: (scenarios) => {
-    if (!scenarios || scenarios.length === 0) return;
-    const currentMessage = get().message;
-    if (!currentMessage) {
-      const [first, ...rest] = scenarios;
-      set({
-        title: first.title || 'Event',
-        message: first.text_base,
-        choices: first.choices || [],
-        icon: first.icon || 'auto_awesome',
-        eventId: first.id ?? null,
-        eventSource: first.source ?? null,
-        queue: rest,
-        onChoice: null,
-      });
+    const valid = (scenarios || []).filter((s) => Boolean(s?.text_base || s?.text || s?.title));
+    if (valid.length === 0) return;
+
+    const current = get();
+    if (!current.message) {
+      const [first, ...rest] = valid;
+      set({ ..._toActive(first), queue: rest });
     } else {
-      set((state) => ({ queue: [...state.queue, ...scenarios] }));
+      // Avoid duplicating an identical active blocking prompt on rehydration
+      const filtered = valid.filter(
+        (s) => (s.event_id ?? s.id) !== current.eventId || !current.blocking
+      );
+      if (filtered.length > 0) {
+        set((state) => ({ queue: [...state.queue, ...filtered] }));
+      }
     }
   },
 
@@ -92,25 +116,17 @@ export const usePopupStore = create<PopupState>((set, get) => ({
     const state = get();
     if (state.queue.length > 0) {
       const [first, ...rest] = state.queue;
-      set({
-        title: first.title || 'Event',
-        message: first.text_base,
-        choices: first.choices || [],
-        icon: first.icon || 'auto_awesome',
-        eventId: first.id ?? null,
-        eventSource: first.source ?? null,
-        queue: rest,
-        onChoice: null,
-      });
+      set({ ..._toActive(first), queue: rest });
     } else {
       set({
         message: null,
-        title: 'Popup',
-        icon: 'notifications',
+        title: "Popup",
+        icon: "notifications",
         choices: [],
         onChoice: null,
         eventId: null,
-        eventSource: null,
+        npcId: null,
+        blocking: false,
         queue: [],
       });
     }

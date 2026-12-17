@@ -11,8 +11,11 @@ WORKDIR /app
 # Copy requirements first (for Docker layer caching later)
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies + in-process selfy-engine package
+ARG SELFY_ENGINE_SPEC=git+https://github.com/Emeralden/selfy-engine.git
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir "${SELFY_ENGINE_SPEC}"
 
 # Copy project files
 COPY . .

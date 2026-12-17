@@ -1,6 +1,7 @@
 "use client";
 import { apiClient } from "@/lib/apiClient";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
+import { usePopupStore } from "@/app/store/usePopupStore";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -60,6 +61,12 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       if (character && character.alive === false && pathname !== "/death" && pathname !== "/new-life") {
         router.push("/death");
         return;
+      }
+
+      // Rehydrate any unresolved blocking interactive prompt after refresh
+      const pendingPrompt = character?.game_state?.pending_prompt;
+      if (pendingPrompt && pendingPrompt.blocking && pendingPrompt.choices?.length) {
+        usePopupStore.getState().enqueueScenarios([pendingPrompt]);
       }
 
       // Allow /new-life even when character is alive — user explicitly shelved

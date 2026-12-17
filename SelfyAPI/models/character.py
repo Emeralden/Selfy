@@ -124,6 +124,7 @@ class Character(SQLModel, table=True):
     avatar_url: str | None = Field(default=None)
 
     tags: List[str] = Field(default=[], sa_column=Column(JSON))
+    game_state: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
 
     class Config:
         from_attributes = True

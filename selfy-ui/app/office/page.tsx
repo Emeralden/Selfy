@@ -1,10 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import Header from "../components/Header";
+import PhaseHeader from "../components/PhaseHeader";
+import LoadingScreen from "../components/LoadingScreen";
 import ChoicePicker from "../components/ChoicePicker";
+import { ActionList } from "../components/ActionCard";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { usePopupStore } from "../store/usePopupStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
@@ -25,17 +27,14 @@ type JobListing = {
 
 type OfficeStatus = {
   employed: boolean;
+  retired?: boolean;
   job_title: string | null;
   salary: number;
   has_degree: boolean;
   jobs: JobListing[];
 };
 
-type TxResult = {
-  title: string;
-  body: string;
-  icon?: string;
-};
+type TxResult = { title: string; body: string; icon?: string };
 
 const formatINR = (amount: number) =>
   new Intl.NumberFormat("en-IN", {
@@ -62,28 +61,22 @@ export default function OfficePage() {
   });
 
   const { data: officeActions = [], isLoading: isActionsLoading } = useQuery<PhaseAction[]>({
-    queryKey: ["office-actions", charId, character?.age],
+    queryKey: ["office-actions", charId, character?.age, status?.employed],
     queryFn: async () => (await apiClient.get(`/office/${charId}/actions`)).data,
     enabled: !!charId && character?.age != null && !!status?.employed,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } =
-    useActionHandler({
-      phase:           "office",
-      charId,
-      popupIcon:       "work",
-      extraInvalidate: [
-        ["office-status", charId],
-        ["office-actions", charId],
-        ["events", charId],
-      ],
-    });
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+    phase: "office",
+    charId,
+    popupIcon: "work",
+    extraInvalidate: [["office-status", charId], ["office-actions", charId]],
+  });
 
   const invalidateAll = () => {
-    queryClient.invalidateQueries({ queryKey: ["character", charId] });
-    queryClient.invalidateQueries({ queryKey: ["office-status", charId] });
-    queryClient.invalidateQueries({ queryKey: ["office-actions", charId] });
-    queryClient.invalidateQueries({ queryKey: ["events", charId] });
+    for (const key of ["character", "office-status", "office-actions", "events"]) {
+      queryClient.invalidateQueries({ queryKey: [key, charId] });
+    }
   };
 
   const applyMutation = useMutation<TxResult, Error, string>({
@@ -111,14 +104,11 @@ export default function OfficePage() {
   });
 
   if (isLoading || !character) {
-    return (
-      <div className="flex h-dvh items-center justify-center bg-background">
-        <h1 className="animate-pulse text-xl font-black text-primary">Loading...</h1>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
-  const employed = status?.employed ?? !!character.job_title;
+  const retired = status?.retired ?? (character.age >= 61 || character.job_title === "Retired");
+  const employed = status?.employed ?? (!!character.job_title && !retired);
   const currentTitle = status?.job_title ?? character.job_title ?? "Unemployed";
   const currentSalary = status?.salary ?? character.salary ?? 0;
 
@@ -137,28 +127,9 @@ export default function OfficePage() {
         <Header />
 
         <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          {/* ── Header ── */}
-          <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-            <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
-            <div className="relative flex items-center justify-center">
-              <Link href="/" className="absolute left-0">
-                <button
-                  type="button"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-600/15 bg-indigo-600/10 shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                >
-                  <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-                </button>
-              </Link>
+          <PhaseHeader title="Office" icon="work" accentColor="#4F46E5" />
 
-              <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Office</h1>
-
-              <div className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-600/15 bg-indigo-600/10 shadow-inner">
-                <span className="material-symbols-outlined text-lg text-indigo-600">work</span>
-              </div>
-            </div>
-          </header>
-
-          {/* ── Hero Career Card ── */}
+          {/* Hero Career Card */}
           <div
             className="relative overflow-hidden rounded-3xl p-5"
             style={{
@@ -182,20 +153,22 @@ export default function OfficePage() {
                   style={{ background: "rgba(255,255,255,0.16)", border: "1px solid rgba(255,255,255,0.25)" }}
                 >
                   <span className="material-symbols-outlined text-[12px]">
-                    {employed ? "badge" : "work_outline"}
+                    {retired ? "elderly" : employed ? "badge" : "work_outline"}
                   </span>
-                  {employed ? "Active Role" : "Job Hunting"}
+                  {retired ? "Retired" : employed ? "Active Role" : "Job Hunting"}
                 </span>
 
                 <h2 className="mt-2 truncate text-[22px] font-black leading-tight tracking-tight text-white">
                   {currentTitle}
                 </h2>
                 <p className="mt-1 text-[13px] font-bold text-white/80">
-                  {employed ? `${formatINR(currentSalary)} / yr` : "No active salary yet"}
+                  {currentSalary > 0
+                    ? `${formatINR(currentSalary)} / yr${retired ? " pension" : ""}`
+                    : "No active salary yet"}
                 </p>
               </div>
 
-              {employed && (
+              {employed && !retired && (
                 <button
                   type="button"
                   disabled={resignMutation.isPending}
@@ -209,59 +182,22 @@ export default function OfficePage() {
             </div>
           </div>
 
-          {/* ── Office Actions (when employed) ── */}
           {employed && !isActionsLoading && officeActions.length > 0 && (
             <section className="space-y-3">
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wider text-slate-700">Workday</h2>
                 <p className="text-[11px] font-semibold text-slate-400">Grind, pitch raises, and survive office politics</p>
               </div>
-
-              <div className="flex flex-col gap-3">
-                {officeActions.map((action) => {
-                  const t = THEME_MAP[action.theme] ?? DEFAULT_THEME;
-                  return (
-                    <button
-                      key={action.id}
-                      id={`office-action-${action.id}`}
-                      type="button"
-                      onClick={() => handleAction(action)}
-                      disabled={isPending}
-                      className="group flex w-full items-center gap-4 overflow-hidden rounded-3xl px-4 py-4 transition-all duration-200 active:scale-[0.98] disabled:opacity-60"
-                      style={{
-                        background: t.bg,
-                        boxShadow: `0 4px 20px -4px ${t.glow}, inset 0 1px 0 rgba(255,255,255,0.8)`,
-                        border: `1.5px solid ${t.color}22`,
-                      }}
-                    >
-                      <div
-                        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform duration-200 group-hover:scale-110 group-active:scale-90"
-                        style={{ background: `${t.color}18`, border: `1.5px solid ${t.color}30` }}
-                      >
-                        {action.emoji}
-                      </div>
-                      <div className="flex-1 text-left">
-                        <p className="text-[15px] font-black tracking-tight text-slate-800">{action.label}</p>
-                        <p className="mt-0.5 text-[11px] font-semibold text-slate-500">{action.description}</p>
-                      </div>
-                      <span
-                        className="material-symbols-outlined text-[20px] transition-transform duration-200 group-hover:translate-x-0.5"
-                        style={{ color: `${t.color}99` }}
-                      >
-                        chevron_right
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <ActionList actions={officeActions} onSelect={handleAction} disabled={isPending} idPrefix="office-action" />
             </section>
           )}
 
-          {/* ── Job Market ── */}
           <section className="space-y-3 pb-6">
             <div>
               <h2 className="text-sm font-black uppercase tracking-wider text-slate-700">Job Market</h2>
-              <p className="text-[11px] font-semibold text-slate-400">Apply anywhere — your college & grades decide if you get in</p>
+              <p className="text-[11px] font-semibold text-slate-400">
+                Apply anywhere — your college &amp; grades decide if you get in
+              </p>
             </div>
 
             <div className="flex flex-col gap-3">
