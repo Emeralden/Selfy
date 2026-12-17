@@ -91,7 +91,12 @@ export function useActionHandler({
   });
 
   // ── Dispatch — routes by action type ─────────────────────────────────────
-  function handleAction(action: PhaseAction) {
+  function handleAction(action: PhaseAction, outcome?: string) {
+    if (outcome) {
+      mutation.mutate({ actionId: action.id, outcome });
+      return;
+    }
+
     if (action.action_type === "choice") {
       // Choice: show picker first, resolve after user picks
       setPendingChoice({

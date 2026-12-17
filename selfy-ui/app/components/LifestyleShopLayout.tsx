@@ -290,11 +290,7 @@ export default function LifestyleShopLayout({
               {group.items.map((item) => {
                 const showEmi = item.has_emi && item.emi_down != null && item.can_afford_emi;
                 const interactive = item.available || showEmi;
-                const statPills = Object.entries(item.stats || {}).map(
-                  ([k, v]) => `${v > 0 ? "+" : ""}${v} ${titleCase(k)}`
-                );
                 const hasMetadata =
-                  (interactive && statPills.length > 0) ||
                   item.upkeep > 0 ||
                   Boolean(item.lock_reason);
 
@@ -323,18 +319,9 @@ export default function LifestyleShopLayout({
                         </div>
                         <p className="mt-0.5 text-[11px] font-semibold text-slate-500">{item.description}</p>
 
-                        {/* Metadata & stat pills */}
+                        {/* Metadata */}
                         {hasMetadata && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {interactive &&
-                              statPills.map((pill) => (
-                                <span
-                                  key={pill}
-                                  className="rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-600"
-                                >
-                                  {pill}
-                                </span>
-                              ))}
                             {item.upkeep > 0 && (
                               <span className="rounded-lg bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
                                 Upkeep {formatINR(item.upkeep)}/yr

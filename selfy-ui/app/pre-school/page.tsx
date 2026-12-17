@@ -120,7 +120,7 @@ export default function PreSchoolPage() {
             onDone={(result) => {
               setShowBlocks(false);
               const action = findAction("build_blocks");
-              if (action) handleAction(action);
+              if (action) handleAction(action, result);
             }}
             isLoading={isPending}
           />
