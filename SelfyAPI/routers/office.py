@@ -4,7 +4,7 @@ from fastapi import BackgroundTasks
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, RedisDep, SessionDep
+from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.routers.actions import make_action_router
 from SelfyAPI.services.engine_bridge import apply_outcome, build_context
 
@@ -25,19 +25,17 @@ async def apply_job(
     body: JobApplyBody,
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     outcome = selfy_engine.apply_job(build_context(char, session), body.job_id)
-    return await apply_outcome(outcome, char, session, redis, bg_tasks)
+    return await apply_outcome(outcome, char, session, bg_tasks)
 
 
 @router.post("/{char_id}/resign")
 async def resign_job(
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     outcome = selfy_engine.resign_job(build_context(char, session))
-    return await apply_outcome(outcome, char, session, redis, bg_tasks)
+    return await apply_outcome(outcome, char, session, bg_tasks)

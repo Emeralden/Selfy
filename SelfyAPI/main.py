@@ -7,9 +7,7 @@ from fastapi.responses import RedirectResponse, Response
 import selfy_engine
 
 from SelfyAPI import database
-from SelfyAPI.cache import redis_client
 from SelfyAPI.config import settings
-from SelfyAPI.dependencies import RedisDep
 from SelfyAPI.routers import (
     auth,
     character,
@@ -36,11 +34,6 @@ async def lifespan(app: FastAPI):
     )
     validated = selfy_engine.validate_all_rules()
     print(f"selfy_engine ready — validated {len(validated)} YAML rule files.")
-    try:
-        await redis_client.ping()
-        print("Connected to Redis")
-    except Exception as e:
-        print(f"Redis ping skipped/failed: {e}")
     yield
 
 
@@ -66,13 +59,6 @@ async def read_root():
 @app.get("/health")
 async def health():
     return {"status": "ok"}
-
-
-@app.get("/ping-redis")
-async def ping_redis(redis: RedisDep):
-    await redis.set("redis", "ready")
-    value = await redis.get("redis")
-    return {"redis": value}
 
 
 @app.get("/avatar/render")

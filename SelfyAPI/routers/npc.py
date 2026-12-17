@@ -8,7 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, RedisDep, SessionDep
+from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.models.npc import NPC
 from SelfyAPI.services.engine_bridge import (
     apply_outcome,
@@ -45,7 +45,6 @@ async def interact(
     body: NpcInteractBody,
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     npc = _get_npc_or_404(session, char.id, npc_id)
@@ -70,4 +69,4 @@ async def interact(
         outcome_choice=body.outcome,
         apply_effects=stats_apply,
     )
-    return await apply_outcome(outcome, char, session, redis, bg_tasks, npc=npc if stats_apply else None)
+    return await apply_outcome(outcome, char, session, bg_tasks, npc=npc if stats_apply else None)

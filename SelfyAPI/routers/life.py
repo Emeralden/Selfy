@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, RedisDep, SessionDep, UserDep
+from SelfyAPI.dependencies import AliveOwnedCharDep, SessionDep, UserDep
 from SelfyAPI.models.character import Character, CharacterCreate, Gender
 from SelfyAPI.models.event import LifeEvent
 from SelfyAPI.models.npc import NPC, NPCRole
@@ -118,13 +118,12 @@ async def birth_character(
 async def age_up(
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     """Run one deterministic, sequential year transition via in-process selfy_engine."""
     ctx = build_context(char, session)
     outcome = selfy_engine.tick_age_up(ctx)
-    res = await apply_outcome(outcome, char, session, redis, bg_tasks)
+    res = await apply_outcome(outcome, char, session, bg_tasks)
     _ = (char.investments, char.assets, char.debts)
     return AgeUpResponse(
         character=char,
@@ -138,7 +137,6 @@ async def resolve_prompt_choice(
     body: PromptChoiceBody,
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     """Unified choice resolver for ALL interactive YAML prompts (scripted, ambient, marriage, result day)."""
@@ -155,4 +153,4 @@ async def resolve_prompt_choice(
 
     ctx = build_context(char, session, npc=target_npc)
     outcome = selfy_engine.resolve_any_prompt(ctx, body.event_id, body.choice_id)
-    return await apply_outcome(outcome, char, session, redis, bg_tasks, npc=target_npc)
+    return await apply_outcome(outcome, char, session, bg_tasks, npc=target_npc)

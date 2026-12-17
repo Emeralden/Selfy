@@ -1,4 +1,4 @@
-"""End-to-end FastAPI integration tests using isolated SQLite + fakeredis."""
+"""End-to-end FastAPI integration tests using isolated SQLite (zero external services)."""
 
 from __future__ import annotations
 
@@ -12,39 +12,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-
-class _FakeRedis:
-    def __init__(self):
-        self._store: dict[str, str] = {}
-
-    async def ping(self):
-        return True
-
-    async def get(self, key: str):
-        return self._store.get(key)
-
-    async def set(self, key: str, value: str, **_kwargs):
-        self._store[key] = value
-        return True
-
-    async def delete(self, *keys: str):
-        for k in keys:
-            self._store.pop(k, None)
-        return len(keys)
-
 # Ensure SelfyAPI is importable & dummy env vars exist before importing app
 API_ROOT = Path(__file__).resolve().parent.parent
 if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
 os.environ["DATABASE_URL"] = "sqlite://"
-os.environ["REDIS_URL"] = "https://localhost"
-os.environ["REDIS_TOKEN"] = "test"
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-32bytes"
 os.environ["GEMINI_API_KEY"] = "test-key"
 
-from SelfyAPI import database, main as main_module
-from SelfyAPI.cache import get_redis
+from SelfyAPI import database
 from SelfyAPI.database import get_session
 from SelfyAPI.main import app
 from SelfyAPI.models.character import Character, Stage
@@ -61,25 +38,19 @@ def client(monkeypatch):
         poolclass=StaticPool,
     )
     SQLModel.metadata.create_all(test_engine)
-    fake_redis = _FakeRedis()
 
     def _override_session():
         with Session(test_engine, expire_on_commit=False) as s:
             yield s
 
-    async def _override_redis():
-        return fake_redis
-
-    # Isolate lifespan & external services completely
+    # Isolate lifespan & external Gemini services completely
     monkeypatch.setattr(database, "create_db_and_tables", lambda: None)
-    monkeypatch.setattr(main_module, "redis_client", fake_redis)
     monkeypatch.setattr(bridge, "embed_and_save", AsyncMock())
     monkeypatch.setattr(bridge, "generate_flavor", AsyncMock())
     monkeypatch.setattr(bridge, "generate_eulogy", AsyncMock(return_value="Rest in peace."))
     monkeypatch.setattr(life_router, "embed_and_save", AsyncMock())
 
     app.dependency_overrides[get_session] = _override_session
-    app.dependency_overrides[get_redis] = _override_redis
 
     with TestClient(app, base_url="https://testserver") as c:
         yield c, test_engine

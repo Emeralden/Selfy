@@ -3,7 +3,7 @@
 from fastapi import BackgroundTasks
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, RedisDep, SessionDep
+from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.routers.actions import make_action_router
 from SelfyAPI.services.engine_bridge import apply_outcome, build_context
 
@@ -20,8 +20,7 @@ async def result_choice(
     choice: str,
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     outcome = selfy_engine.decide_result_day(build_context(char, session), choice)
-    return await apply_outcome(outcome, char, session, redis, bg_tasks)
+    return await apply_outcome(outcome, char, session, bg_tasks)

@@ -1,39 +1,50 @@
-"""NPC spawning, batch avatar/name deduplication, and cohort purging (in-process engine)."""
+"""NPC spawning, batch avatar/name deduplication, and cohort purging (100% Postgres + in-process engine)."""
 
 from __future__ import annotations
 
-import asyncio
+import copy
 import json
 import random
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from sqlmodel import select
 import selfy_engine
 
-from SelfyAPI.cache import redis_client
 from SelfyAPI.constants import CURRENT_COHORT_TAG
 from SelfyAPI.models.character import Character, Gender
 from SelfyAPI.models.npc import NPC, NPCRole
 
 
-async def _redis_smembers(key: str) -> set[str]:
-    try:
-        raw = await redis_client.smembers(key)
-        return {
-            item.decode("utf-8") if isinstance(item, bytes) else str(item)
-            for item in (raw or ())
-        }
-    except Exception:
-        return set()
-
-
-async def _redis_sadd(key: str, values: list[str]) -> None:
-    if not values:
+def record_used_identities(
+    char: Character,
+    *,
+    names: list[str] | None = None,
+    avatars: list[str] | None = None,
+    gs: dict[str, Any] | None = None,
+) -> None:
+    """Persist used NPC full names and avatar combos in Character.game_state (survives cohort purges)."""
+    if not names and not avatars:
         return
-    try:
-        await redis_client.sadd(key, *values)
-    except Exception:
-        pass
+    target = gs if gs is not None else copy.deepcopy(char.game_state or {})
+    if names:
+        existing = list(target.get("used_names") or [])
+        seen = set(existing)
+        for n in names:
+            if n and n not in seen:
+                existing.append(n)
+                seen.add(n)
+        target["used_names"] = existing
+    if avatars:
+        existing_av = list(target.get("used_avatars") or [])
+        seen_av = set(existing_av)
+        for c in avatars:
+            if c and c not in seen_av:
+                existing_av.append(c)
+                seen_av.add(c)
+        target["used_avatars"] = existing_av
+    if gs is None:
+        char.game_state = target
 
 
 def _pending_deleted_npcs(char_id, session) -> list[NPC]:
@@ -48,7 +59,11 @@ def _extract_avatar_combo(url: str | None) -> str | None:
         return None
     try:
         qs = parse_qs(urlparse(url).query)
-        traits = json.loads(qs["traits"][0]) if ("traits" in qs and qs["traits"]) else {k: v[0] for k, v in qs.items() if v}
+        traits = (
+            json.loads(qs["traits"][0])
+            if ("traits" in qs and qs["traits"])
+            else {k: v[0] for k, v in qs.items() if v}
+        )
         skin = str(traits.get("skinColor", "")).lstrip("#")
         top = str(traits.get("top", ""))
         hair = str(traits.get("hairColor", "")).lstrip("#")
@@ -59,8 +74,13 @@ def _extract_avatar_combo(url: str | None) -> str | None:
     return None
 
 
-async def collect_cohort_exclusions(char: Character, session) -> tuple[list[str], list[str], list[str]]:
-    """Gather name (full & first) + avatar combo exclusions in one DB/Redis pass."""
+def collect_cohort_exclusions(
+    char: Character,
+    session,
+    *,
+    gs: dict[str, Any] | None = None,
+) -> tuple[list[str], list[str], list[str]]:
+    """Gather name (full & first) + avatar combo exclusions from DB + Character.game_state."""
     full_names: set[str] = {f"{char.first_name} {char.last_name}"}
     first_names: set[str] = {char.first_name}
     avatar_combos: set[str] = set()
@@ -87,20 +107,14 @@ async def collect_cohort_exclusions(char: Character, session) -> tuple[list[str]
         if combo := _extract_avatar_combo(url):
             avatar_combos.add(combo)
 
-    cached_names, cached_avatars = await asyncio.gather(
-        _redis_smembers(f"used_names:{char.id}"),
-        _redis_smembers(f"used_avatars:{char.id}"),
-    )
-    for full in cached_names:
+    state = gs if gs is not None else (char.game_state or {})
+    for full in state.get("used_names") or ():
         full_names.add(full)
         if first_tok := full.split(" ", 1)[0]:
             first_names.add(first_tok)
-    avatar_combos.update(cached_avatars)
+    avatar_combos.update(state.get("used_avatars") or ())
 
-    await asyncio.gather(
-        _redis_sadd(f"used_names:{char.id}", legacy_names),
-        _redis_sadd(f"used_avatars:{char.id}", legacy_avatars),
-    )
+    record_used_identities(char, names=legacy_names, avatars=legacy_avatars, gs=gs)
     return list(full_names), list(first_names), list(avatar_combos)
 
 
@@ -136,19 +150,19 @@ def assign_batch_avatars(
     return new_combos
 
 
-async def spawn_npcs_from_op(char: Character, session, op) -> list[NPC]:
+def spawn_npcs_from_op(char: Character, session, op, *, gs: dict[str, Any] | None = None) -> list[NPC]:
     """Execute any SpawnNpcOp template (school_cohort, extended, sibling, child, adult_friend, rishta)."""
     cfg = selfy_engine.get_raw_rules("npc_spawn.yaml")
     template = op.template
 
     if template == "school_cohort":
-        return await spawn_school_cohort(char, session, op.count, cfg=cfg, commit=False)
+        return spawn_school_cohort(char, session, op.count, cfg=cfg, gs=gs, commit=False)
     if template == "extended":
-        return await spawn_extended(char, session, cfg=cfg, commit=False)
+        return spawn_extended(char, session, cfg=cfg, gs=gs, commit=False)
 
     # Single-NPC templates: sibling, child, adult_friend, rishta, generic
     gender = op.gender or random.choice(["Male", "Female"])
-    exclude_full, exclude_first, exclude_combos = await collect_cohort_exclusions(char, session)
+    exclude_full, exclude_first, exclude_combos = collect_cohort_exclusions(char, session, gs=gs)
     names = selfy_engine.generate_names_batch(
         [gender], char.country, char.state,
         exclude_full=exclude_full, exclude_first=exclude_first,
@@ -178,14 +192,18 @@ async def spawn_npcs_from_op(char: Character, session, op) -> list[NPC]:
         **stats,
     )
     new_combos = assign_batch_avatars(char, [npc], exclude_combos, session)
-    await asyncio.gather(
-        _redis_sadd(f"used_names:{char.id}", [f"{first_name} {last_name}"]),
-        _redis_sadd(f"used_avatars:{char.id}", new_combos),
-    )
+    record_used_identities(char, names=[f"{first_name} {last_name}"], avatars=new_combos, gs=gs)
     return [npc]
 
 
-async def spawn_extended(char: Character, session, *, cfg: dict | None = None, commit: bool = False) -> list[NPC]:
+def spawn_extended(
+    char: Character,
+    session,
+    *,
+    cfg: dict | None = None,
+    gs: dict[str, Any] | None = None,
+    commit: bool = False,
+) -> list[NPC]:
     cfg = cfg or selfy_engine.get_raw_rules("npc_spawn.yaml")
     aunt_cfg = cfg.get("nosy_aunt", {"min_age": 25, "max_age": 40})
 
@@ -203,7 +221,7 @@ async def spawn_extended(char: Character, session, *, cfg: dict | None = None, c
     ]
 
     genders = [a["gender"].value for a in archetypes]
-    exclude_full, exclude_first, exclude_combos = await collect_cohort_exclusions(char, session)
+    exclude_full, exclude_first, exclude_combos = collect_cohort_exclusions(char, session, gs=gs)
     names = selfy_engine.generate_names_batch(
         genders, char.country, char.state,
         exclude_full=exclude_full, exclude_first=exclude_first,
@@ -214,17 +232,20 @@ async def spawn_extended(char: Character, session, *, cfg: dict | None = None, c
         for arch, (fn, ln) in zip(archetypes, names)
     ]
     new_combos = assign_batch_avatars(char, npcs, exclude_combos, session)
-    await asyncio.gather(
-        _redis_sadd(f"used_names:{char.id}", [f"{f} {l}" for f, l in names]),
-        _redis_sadd(f"used_avatars:{char.id}", new_combos),
-    )
+    record_used_identities(char, names=[f"{f} {l}" for f, l in names], avatars=new_combos, gs=gs)
     if commit:
         session.commit()
     return npcs
 
 
-async def spawn_school_cohort(
-    char: Character, session, num_kids: int, *, cfg: dict | None = None, commit: bool = False
+def spawn_school_cohort(
+    char: Character,
+    session,
+    num_kids: int,
+    *,
+    cfg: dict | None = None,
+    gs: dict[str, Any] | None = None,
+    commit: bool = False,
 ) -> list[NPC]:
     cfg = cfg or selfy_engine.get_raw_rules("npc_spawn.yaml")
     teacher_cfg = cfg.get("teacher", {"min_age": 25, "max_age": 50})
@@ -234,7 +255,7 @@ async def spawn_school_cohort(
     ages_kids = [random.randint(max(1, char.age - spread), char.age + spread) for _ in range(num_kids)]
     age_teacher = random.randint(teacher_cfg["min_age"], teacher_cfg["max_age"])
 
-    exclude_full, exclude_first, exclude_combos = await collect_cohort_exclusions(char, session)
+    exclude_full, exclude_first, exclude_combos = collect_cohort_exclusions(char, session, gs=gs)
     names = selfy_engine.generate_names_batch(
         genders, char.country, char.state,
         exclude_full=exclude_full, exclude_first=exclude_first,
@@ -262,10 +283,7 @@ async def spawn_school_cohort(
     ))
 
     new_combos = assign_batch_avatars(char, npcs, exclude_combos, session)
-    await asyncio.gather(
-        _redis_sadd(f"used_names:{char.id}", [f"{f} {l}" for f, l in names]),
-        _redis_sadd(f"used_avatars:{char.id}", new_combos),
-    )
+    record_used_identities(char, names=[f"{f} {l}" for f, l in names], avatars=new_combos, gs=gs)
     if commit:
         session.commit()
     return npcs

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlmodel import col, select
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, RedisDep, SessionDep, UserDep
+from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep, UserDep
 from SelfyAPI.models.character import Character
 from SelfyAPI.models.event import LifeEvent
 from SelfyAPI.models.npc import NPC
@@ -22,9 +22,9 @@ from SelfyAPI.services.engine_bridge import (
     check_and_record_rate_limit,
 )
 from SelfyAPI.services.social import (
-    _redis_sadd,
     assign_batch_avatars,
     collect_cohort_exclusions,
+    record_used_identities,
 )
 from .finance import get_net_worth
 
@@ -140,9 +140,10 @@ async def get_npcs(char: OwnedCharDep, session: SessionDep):
     family = session.exec(query).all()
     missing = [n for n in family if not n.avatar_url]
     if missing:
-        _, _, exclude_combos = await collect_cohort_exclusions(char, session)
+        _, _, exclude_combos = collect_cohort_exclusions(char, session)
         new_combos = assign_batch_avatars(char, missing, exclude_combos, session)
-        await _redis_sadd(f"used_avatars:{char.id}", new_combos)
+        record_used_identities(char, avatars=new_combos)
+        session.add(char)
         session.commit()
     return family
 
@@ -162,7 +163,6 @@ async def _run_social_hub_action(
     rate_msg: str,
     char: Character,
     session,
-    redis,
     bg_tasks: BackgroundTasks,
 ):
     ctx = build_context(char, session)
@@ -174,20 +174,19 @@ async def _run_social_hub_action(
         raise HTTPException(status_code=429, detail=rate_msg)
 
     outcome = selfy_engine.resolve_phase_action("social_hub", action_id, ctx)
-    return await apply_outcome(outcome, char, session, redis, bg_tasks)
+    return await apply_outcome(outcome, char, session, bg_tasks)
 
 
 @router.post("/{char_id}/npcs/meet")
 async def meet_someone_new(
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     return await _run_social_hub_action(
         "meet_partner",
         "You've already met enough new people this year. Try next year!",
-        char, session, redis, bg_tasks,
+        char, session, bg_tasks,
     )
 
 
@@ -195,11 +194,10 @@ async def meet_someone_new(
 async def arranged_rishta(
     char: AliveOwnedCharDep,
     session: SessionDep,
-    redis: RedisDep,
     bg_tasks: BackgroundTasks,
 ):
     return await _run_social_hub_action(
         "arranged_rishta",
         "Your family already set up a rishta this year!",
-        char, session, redis, bg_tasks,
+        char, session, bg_tasks,
     )

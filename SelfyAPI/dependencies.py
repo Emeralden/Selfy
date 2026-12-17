@@ -2,10 +2,8 @@ from typing import Annotated
 import uuid
 
 from fastapi import Depends
-from upstash_redis.asyncio import Redis
 import sqlmodel
 
-from SelfyAPI.cache import get_redis
 from SelfyAPI.database import get_session
 from SelfyAPI.models.character import Character
 from SelfyAPI.models.user import User
@@ -13,7 +11,6 @@ from SelfyAPI.routers.utils import get_alive_owned_char, get_owned_char
 from SelfyAPI.security import get_current_user
 
 SessionDep = Annotated[sqlmodel.Session, Depends(get_session)]
-RedisDep = Annotated[Redis, Depends(get_redis)]
 UserDep = Annotated[User, Depends(get_current_user)]
 
 

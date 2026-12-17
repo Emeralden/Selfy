@@ -9,7 +9,6 @@ python-multipart
 psycopg2-binary
 psycopg[binary]
 asyncpg
-upstash-redis
 google-genai
 httpx
 alembic

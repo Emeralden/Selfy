@@ -1,16 +1,15 @@
-"""Single bridge between SelfyAPI (DB/Redis/LLM) and in-process selfy_engine.
+"""Single bridge between SelfyAPI (Postgres/LLM) and in-process selfy_engine.
 
 Responsibilities:
   1. build_context(char, session, npc?) -> WorldContext
-  2. check_rate_limit(char, key, limit) -> bool (backed by char.game_state.yearly_counts)
-  3. apply_outcome(outcome, char, session, redis, bg_tasks) -> response dict
+  2. check_and_record_rate_limit(char, key, limit) -> bool (backed by char.game_state.yearly_counts)
+  3. apply_outcome(outcome, char, session, bg_tasks) -> response dict
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
-import uuid
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException
@@ -34,7 +33,7 @@ from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.models.skill import CharacterSkill
 from SelfyAPI.models.user import User
 from SelfyAPI.services.director import embed_and_save, generate_eulogy
-from SelfyAPI.services.llm import generate_flavor
+from SelfyAPI.services.llm import generate_flavor, get_cached_flavor
 from SelfyAPI.services.social import purge_npcs, spawn_npcs_from_op
 
 
@@ -46,6 +45,8 @@ def _ensure_game_state(char: Character) -> dict[str, Any]:
     gs.setdefault("flags", {})
     gs.setdefault("seen_events", {})
     gs.setdefault("scheduled", [])
+    gs.setdefault("used_names", [])
+    gs.setdefault("used_avatars", [])
     return gs
 
 
@@ -165,22 +166,19 @@ def check_and_record_rate_limit(char: Character, rate_key: str, limit: int) -> b
     return True
 
 
-async def _enrich_text(
-    text: str, tone: str, key_prefix: str, redis, bg_tasks: BackgroundTasks
+def _enrich_text(
+    text: str, tone: str, key_prefix: str, session, bg_tasks: BackgroundTasks
 ) -> str:
-    """Optional Redis-cached LLM flavor rewrite (non-blocking background refresh)."""
-    if not text or redis is None:
+    """Instant RAM/Postgres cached LLM flavor rewrite (non-blocking background refresh on miss)."""
+    if not text:
         return text
     text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
     event_id = f"{key_prefix}:{text_hash}"
     cache_key = f"event:{event_id}:{tone}:v1.0"
-    try:
-        cached = await redis.get(cache_key)
-    except Exception:
-        cached = None
+    cached = get_cached_flavor(cache_key, session)
     if cached:
         return cached
-    bg_tasks.add_task(generate_flavor, event_id, "1.0", text, tone, redis)
+    bg_tasks.add_task(generate_flavor, event_id, "1.0", text, tone)
     return text
 
 
@@ -188,7 +186,6 @@ async def apply_outcome(
     outcome: EngineOutcome,
     char: Character,
     session,
-    redis,
     bg_tasks: BackgroundTasks,
     *,
     npc: NPC | None = None,
@@ -323,7 +320,7 @@ async def apply_outcome(
                 session.add(target)
 
         elif op.op == "spawn_npc":
-            created = await spawn_npcs_from_op(char, session, op)
+            created = spawn_npcs_from_op(char, session, op, gs=gs)
             for new_npc in created:
                 npcs_by_id[str(new_npc.id)] = new_npc
                 if op.memory_template:
@@ -456,14 +453,6 @@ async def apply_outcome(
                 spawned_memories.append(eulogy)
         except Exception:
             pass
-        if redis is not None:
-            async def _clear_dead_redis(cid: uuid.UUID):
-                try:
-                    await redis.delete(f"used_names:{cid}")
-                    await redis.delete(f"used_avatars:{cid}")
-                except Exception:
-                    pass
-            bg_tasks.add_task(_clear_dead_redis, char.id)
 
     # Re-assign JSON columns so SQLAlchemy always marks them dirty
     char.tags = tags
@@ -474,7 +463,7 @@ async def apply_outcome(
     scenarios_out: list[dict[str, Any]] = []
     for pop in outcome.popups:
         text = (
-            await _enrich_text(pop.text, pop.tone, pop.id, redis, bg_tasks)
+            _enrich_text(pop.text, pop.tone, pop.id, session, bg_tasks)
             if pop.enrich else pop.text
         )
         scenarios_out.append({
@@ -491,7 +480,7 @@ async def apply_outcome(
     new_events_models: list[LifeEvent] = []
     for mem in outcome.memories:
         text = (
-            await _enrich_text(mem.text, mem.tone, mem.enrich_key or "mem", redis, bg_tasks)
+            _enrich_text(mem.text, mem.tone, mem.enrich_key or "mem", session, bg_tasks)
             if mem.enrich else mem.text
         )
         if text:

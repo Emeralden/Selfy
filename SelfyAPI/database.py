@@ -6,6 +6,7 @@ from .models.user import User
 from .models.character import Character
 from .models.event import LifeEvent
 from .models.finances import Asset, Debt, Investment
+from .models.flavor_cache import FlavorCache
 from .models.npc import NPC
 from .models.skill import CharacterSkill
 
