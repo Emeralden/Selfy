@@ -5,6 +5,17 @@ export const apiClient = axios.create({
   withCredentials: true,
 });
 
+/** Rewrite any legacy :8001 or mismatched /avatar/render URL onto the active API baseURL. */
+export function resolveAvatarUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const idx = url.indexOf('/avatar/render');
+  if (idx !== -1) {
+    const base = (apiClient.defaults.baseURL || '').replace(/\/$/, '');
+    return `${base}${url.slice(idx)}`;
+  }
+  return url;
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {

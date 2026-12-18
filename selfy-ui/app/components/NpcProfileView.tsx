@@ -9,7 +9,7 @@ import LoadingScreen from "@/app/components/LoadingScreen";
 import ChoicePicker from "@/app/components/ChoicePicker";
 import { ActionList } from "@/app/components/ActionCard";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 
 type Gender = "Male" | "Female" | string;
@@ -143,7 +143,7 @@ export default function NpcProfileView({
               >
                 {npc.avatar_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={npc.avatar_url} alt={`${npc.first_name} avatar`} className="h-full w-full object-cover" />
+                  <img src={resolveAvatarUrl(npc.avatar_url)} alt={`${npc.first_name} avatar`} className="h-full w-full object-cover" />
                 ) : (
                   <span className="material-symbols-outlined text-[38px]" style={{ color: accent }}>
                     person

@@ -6,7 +6,7 @@ import type { AxiosError } from "axios";
 import Header from "../components/Header";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { usePopupStore } from "../store/usePopupStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 
 export interface SkillOption {
   id: string;
@@ -441,7 +441,7 @@ export default function SelfPage() {
                 {character.avatar_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img 
-                    src={character.avatar_url} 
+                    src={resolveAvatarUrl(character.avatar_url)} 
                     alt="Avatar" 
                     className="absolute h-full w-full object-cover scale-[1] translate-y-[0.2rem]" 
                   />

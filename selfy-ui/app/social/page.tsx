@@ -7,7 +7,7 @@ import type { AxiosError } from "axios";
 import Header from "../components/Header";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { usePopupStore } from "../store/usePopupStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 
 type Gender = "Male" | "Female" | string;
 
@@ -125,7 +125,7 @@ function SocialCard({ npc, tone }: { npc: NPC; tone: SectionTone }) {
       >
         {npc.avatar_url ? (
           <img
-            src={npc.avatar_url}
+            src={resolveAvatarUrl(npc.avatar_url)}
             alt={`${npc.first_name} avatar`}
             className="h-full w-full object-cover"
           />

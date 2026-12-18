@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Header from "./components/Header";
 import { useCharacterStore } from "./store/useCharacterStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 import { usePopupStore } from "./store/usePopupStore";
 import { getStageMeta, getStageRoute, getSchoolStageLabel } from "@/lib/stageMeta";
 
@@ -145,7 +145,7 @@ export default function Page() {
           <Link href="/avatar" className="flex h-12 w-12 overflow-hidden items-center justify-center rounded-xl bg-white transition-transform active:scale-95 border border-primary/20 shadow-sm shrink-0">
             {character.avatar_url ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={character.avatar_url} alt="Avatar" className="h-full w-full object-contain scale-[1.25] translate-y-[6px]" />
+              <img src={resolveAvatarUrl(character.avatar_url)} alt="Avatar" className="h-full w-full object-contain scale-[1.25] translate-y-[6px]" />
             ) : (
               <span className="material-symbols-outlined text-2xl text-primary">account_circle</span>
             )}

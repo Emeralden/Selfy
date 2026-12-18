@@ -8,7 +8,7 @@ import { apiClient } from "@/lib/apiClient";
 import Header from "../components/Header";
 import Link from "next/link";
 
-const ENGINE_URL = process.env.NEXT_PUBLIC_ENGINE_URL || "http://localhost:8001";
+const API_URL = (apiClient.defaults.baseURL || "http://localhost:8000").replace(/\/$/, "");
 
 const OPTIONS = {
   top: [
@@ -136,7 +136,7 @@ export default function AvatarBuilder() {
       traits.facialHairColor = params.hairColor;
       traits.eyebrowsColor = params.hairColor;
     }
-    return `${ENGINE_URL}/avatar/render?traits=${encodeURIComponent(JSON.stringify(traits))}&v=6`;
+    return `${API_URL}/avatar/render?traits=${encodeURIComponent(JSON.stringify(traits))}&v=6`;
   };
 
   const handleSave = async () => {
