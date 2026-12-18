@@ -29,6 +29,7 @@ class Stage(str, Enum):
     TODDLER = "Toddler"
     PRE_SCHOOL = "Pre-School"
     SCHOOL = "School"
+    INTERMEDIATE = "Intermediate"
     EXAM_PREP = "Exam-Prep"
     UNIVERSITY = "University"
     ADULT = "Adult"

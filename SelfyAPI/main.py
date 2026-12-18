@@ -12,6 +12,7 @@ from SelfyAPI.routers import (
     auth,
     character,
     exam_prep,
+    intermediate,
     life,
     lifestyle,
     npc,
@@ -91,6 +92,7 @@ app.include_router(pre_school.router, tags=["Pre-School"])
 app.include_router(school.router, tags=["School"])
 app.include_router(lifestyle.router, tags=["Lifestyle"])
 app.include_router(exam_prep.router, tags=["Exam-Prep"])
+app.include_router(intermediate.router, tags=["Intermediate"])
 app.include_router(university.router, tags=["University"])
 app.include_router(office.router, tags=["Office"])
 app.include_router(participate.router, tags=["Participate"])
