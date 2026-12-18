@@ -43,11 +43,15 @@ export default function ExamPrepPage() {
     extraInvalidate: [["exam-actions", charId], ["exam-rank", charId]],
   });
 
-  const resultMutation = useMutation<{ title: string; body: string }, Error, "accept" | "drop">({
+  const resultMutation = useMutation<{ title: string; body: string; scenarios?: unknown[] }, Error, string>({
     mutationFn: async (choice) =>
-      (await apiClient.post(`/exam-prep/${charId}/result-choice`, null, { params: { choice } })).data,
+      (await apiClient.post(`/life/${charId}/prompt-choice`, { event_id: "result_day_choice", choice_id: choice })).data,
     onSuccess: (data) => {
-      showPopup(data.body, data.title, "grading");
+      if (data.scenarios && data.scenarios.length > 0) {
+        usePopupStore.getState().enqueueScenarios(data.scenarios as never);
+      } else {
+        showPopup(data.body, data.title, "grading");
+      }
       for (const key of ["character", "exam-rank", "exam-actions", "events"]) {
         queryClient.invalidateQueries({ queryKey: [key, charId] });
       }
@@ -156,29 +160,39 @@ export default function ExamPrepPage() {
           {rankData?.result_pending && (
             <div className="rounded-3xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
               <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-600">Result Day 📝</p>
-              <h3 className="mt-1 text-lg font-black text-slate-800">{rankData.college?.name} offered you a seat</h3>
+              <h3 className="mt-1 text-lg font-black text-slate-800">
+                {rankData.tier === "TooLow"
+                  ? "No merit seat qualified"
+                  : `${rankData.college?.name} seat available`}
+              </h3>
               <p className="mt-1 text-[12px] font-semibold text-slate-500">
-                Take it now, or repeat the year for a better shot. One drop year only — and your friends will move on without you.
+                Choose your next step carefully — your one Drop Year or management quota shot is on the line.
               </p>
-              <div className="mt-4 flex gap-3">
-                <button
-                  type="button"
-                  id="result-accept"
-                  disabled={resultMutation.isPending}
-                  onClick={() => resultMutation.mutate("accept")}
-                  className="flex-1 rounded-2xl bg-primary px-4 py-3 text-sm font-black text-white active:scale-95 disabled:opacity-60"
-                >
-                  Accept Seat 🎓
-                </button>
-                <button
-                  type="button"
-                  id="result-drop"
-                  disabled={resultMutation.isPending}
-                  onClick={() => resultMutation.mutate("drop")}
-                  className="flex-1 rounded-2xl border border-rose-200 bg-white px-4 py-3 text-sm font-black text-rose-500 active:scale-95 disabled:opacity-60"
-                >
-                  Drop Year 😭
-                </button>
+              <div className="mt-4 flex flex-wrap gap-2.5">
+                {(rankData.choices?.length
+                  ? (rankData.choices as Array<{ slug: string; label: string; variant?: string }>)
+                  : [
+                      { slug: "accept", label: "Accept Seat 🎓", variant: "primary" },
+                      { slug: "drop", label: "Drop Year 😭", variant: "danger" },
+                    ]
+                ).map((c) => (
+                  <button
+                    key={c.slug}
+                    type="button"
+                    id={`result-${c.slug}`}
+                    disabled={resultMutation.isPending}
+                    onClick={() => resultMutation.mutate(c.slug)}
+                    className={`flex-1 min-w-[140px] rounded-2xl px-4 py-3 text-sm font-black active:scale-95 disabled:opacity-60 ${
+                      c.variant === "primary"
+                        ? "bg-primary text-white"
+                        : c.variant === "danger"
+                        ? "border border-rose-200 bg-white text-rose-500"
+                        : "border border-slate-200 bg-white text-slate-700"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
               </div>
             </div>
           )}
