@@ -191,8 +191,8 @@ def test_blocking_prompt_choice_and_yearly_rate_limit(client, monkeypatch):
         s.commit()
         partner_id = str(partner.id)
 
-    # Force parent initial approval roll to fail (0.95 >= 0.20) so blocking prompt fires
-    monkeypatch.setattr(stdlib_random, "random", lambda: 0.95)
+    # Force proposal to succeed (0.85 < 0.95) while parent initial approval fails (0.85 >= ~0.24)
+    monkeypatch.setattr(stdlib_random, "random", lambda: 0.85)
     prop = c.post(f"/npc/{char_id}/{partner_id}/interact", json={"action_name": "propose_marriage"})
     assert prop.status_code == 200
     body = prop.json()
