@@ -38,6 +38,15 @@ export function hasClubTag(tags: string[]): boolean {
   return tags.some((t) => t.startsWith(TAGS.CLUB_PREFIX));
 }
 
+/** Display label for an NPC: prefers `Title_*` tag (e.g. "Math Teacher", "Principal") over generic role. */
+export function getNpcRoleLabel(npc: { role: string; tags?: string[] | null }): string {
+  const titleTag = (npc.tags ?? []).find((t) => t.startsWith("Title_"));
+  if (titleTag) {
+    return titleTag.slice("Title_".length).replaceAll("_", " ");
+  }
+  return npc.role.replaceAll("_", " ");
+}
+
 /** Minimum age to show marital status on the self page. */
 export const MIN_MARITAL_AGE = 18;
 

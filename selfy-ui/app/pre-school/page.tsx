@@ -1,13 +1,15 @@
 "use client";
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import Header from "../components/Header";
+import ErrorState from "../components/ErrorState";
 import GameCanvas from "../components/GameCanvas";
 import DrawingCanvas from "../components/DrawingCanvas";
 import BlockTower from "../components/BlockTower";
 import ChoicePicker from "../components/ChoicePicker";
 import { useCharacterStore } from "../store/useCharacterStore";
+import { usePopupStore } from "../store/usePopupStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 import { apiClient } from "@/lib/apiClient";
 
@@ -53,15 +55,20 @@ const ACTIVITIES = [
 ];
 
 export default function PreSchoolPage() {
-  const charId      = useCharacterStore((s) => s.charId) ?? "";
-  const queryClient = useQueryClient();
+  const charId = useCharacterStore((s) => s.charId) ?? "";
 
   // ── Game overlay state (only draw & blocks need this) ─────────────────────
   const [showDrawing, setShowDrawing] = useState(false);
   const [showBlocks,  setShowBlocks]  = useState(false);
 
+  const { data: character } = useQuery<any>({
+    queryKey: ["character", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
+    enabled: !!charId,
+  });
+
   // ── Actions from engine ──────────────────────────────────────────────────
-  const { data: preschoolActions = [] } = useQuery<PhaseAction[]>({
+  const { data: preschoolActions = [], isLoading: actionsLoading, isError: actionsError, refetch: refetchActions } = useQuery<PhaseAction[]>({
     queryKey: ["preschool-actions", charId],
     queryFn: async () => (await apiClient.get(`/pre-school/${charId}/actions`)).data,
     enabled: !!charId,
@@ -82,8 +89,9 @@ export default function PreSchoolPage() {
     useActionHandler({
       phase: "pre-school",
       charId,
+      charAge: character?.age,
       popupIcon: "palette",
-      extraInvalidate: [["preschool-actions", charId], ["edu-stars", charId]],
+      extraInvalidate: [["preschool-actions", charId], ["edu-stars", charId], ["events", charId]],
     });
 
   // ── Find the PhaseAction object for a given activity ID ─────────────────
@@ -91,12 +99,26 @@ export default function PreSchoolPage() {
 
   // ── Activity tap: open game overlay OR delegate to useActionHandler ──────
   const handleActivityTap = (activityId: string) => {
+    if (actionsLoading || isPending) return;
     if (activityId === "draw_weird")   { setShowDrawing(true); return; }
     if (activityId === "build_blocks") { setShowBlocks(true);  return; }
 
     const action = findAction(activityId);
-    if (action) handleAction(action);
+    if (action) {
+      handleAction(action);
+    } else {
+      usePopupStore.getState().showPopup("This activity isn't available right now.", "Unavailable", "info");
+    }
   };
+
+  if (actionsError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Could not load Pre-School activities." onRetry={() => refetchActions()} />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -107,7 +129,11 @@ export default function PreSchoolPage() {
             onDone={() => {
               setShowDrawing(false);
               const action = findAction("draw_weird");
-              if (action) handleAction(action);
+              if (action) {
+                handleAction(action);
+              } else {
+                usePopupStore.getState().showPopup("This activity isn't available right now.", "Unavailable", "info");
+              }
             }}
             isLoading={isPending}
           />
@@ -147,13 +173,12 @@ export default function PreSchoolPage() {
             <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
             <div className="relative flex items-center justify-center">
 
-              <Link href="/" className="absolute left-0">
-                <button
-                  type="button"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
-                >
-                  <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-                </button>
+              <Link
+                href="/"
+                aria-label="Back to dashboard"
+                className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
+              >
+                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
               </Link>
 
               <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Pre-School</h1>
@@ -269,7 +294,7 @@ export default function PreSchoolPage() {
                 id={`activity-${act.id}`}
                 type="button"
                 onClick={() => handleActivityTap(act.id)}
-                disabled={isPending}
+                disabled={isPending || actionsLoading}
                 className="group relative overflow-hidden rounded-3xl transition-all duration-200 active:scale-[0.93] disabled:opacity-60"
                 style={{
                   background: act.grad,

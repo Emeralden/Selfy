@@ -4,10 +4,11 @@ import Link from "next/link";
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
+import ErrorState from "@/app/components/ErrorState";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 import { getStageRoute } from "@/lib/stageMeta";
-import { TAGS } from "@/lib/tags";
+import { getNpcRoleLabel, TAGS } from "@/lib/tags";
 
 type Gender = "Male" | "Female" | string;
 
@@ -55,7 +56,7 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
         }}
       >
         {npc.avatar_url ? (
-          <img src={npc.avatar_url} alt={npc.first_name} className="h-full w-full object-cover" />
+          <img src={resolveAvatarUrl(npc.avatar_url) ?? ""} alt={npc.first_name} className="h-full w-full object-cover" />
         ) : (
           <span className="material-symbols-outlined text-[32px]" style={{ color: accent }}>account_circle</span>
         )}
@@ -73,7 +74,7 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
                 className="inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wide"
                 style={{ background: genderTint(npc.gender), color: accent, border: `1px solid ${accent}18` }}
               >
-                {npc.role.replaceAll("_", " ")}
+                {getNpcRoleLabel(npc)}
               </span>
               <span className="text-[10px] font-semibold text-slate-400">Age {npc.age}</span>
             </div>
@@ -115,7 +116,7 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
     enabled: !!rawCharId,
   });
 
-  const { data: npcs = [], isLoading: npcsQueryLoading } = useQuery<NPC[]>({
+  const { data: npcs = [], isLoading: npcsQueryLoading, isError: npcsError, refetch: refetchNpcs } = useQuery<NPC[]>({
     queryKey: ["npcs", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}/npcs`)).data,
     enabled: !!rawCharId,
@@ -152,6 +153,15 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
     return config.filter.includes(role) || (npc.tags ?? []).includes(TAGS.CURRENT_COHORT);
   });
 
+  if (npcsError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Could not load cohort." onRetry={() => refetchNpcs()} />
+      </div>
+    );
+  }
+
   if (!rawCharId || npcsQueryLoading) {
     return (
       <div className="flex h-dvh items-center justify-center bg-[#FAFBFF]">
@@ -169,13 +179,12 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
         <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
           <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
           <div className="relative flex items-center justify-center">
-            <Link href={backHref} className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
+            <Link
+              href={backHref}
+              aria-label="Go back"
+              className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
+            >
+              <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
             </Link>
 
             <h1 className="text-2xl font-black tracking-tight text-slate-800/95">{headerTitle}</h1>

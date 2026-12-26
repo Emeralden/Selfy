@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
 import Header from "../components/Header";
+import PhaseHeader from "../components/PhaseHeader";
 import { getStageMeta } from "@/lib/stageMeta";
 
 // Stage icon helper — now delegates to the shared lib
@@ -50,6 +51,10 @@ export default function UserPage() {
       queryClient.invalidateQueries({ queryKey: ["character"] });
       router.push("/new-life");
     },
+    onError: () => {
+      setCharId("");
+      router.push("/new-life");
+    },
   });
 
   // ── Logout ────────────────────────────────────────────────────────────────
@@ -62,10 +67,6 @@ export default function UserPage() {
       router.push("/login");
     }
   };
-
-  const joinedDate = user
-    ? new Date().toLocaleDateString("en-IN", { year: "numeric", month: "long" })
-    : null;
 
   if (isUserLoading) {
     return (
@@ -84,33 +85,7 @@ export default function UserPage() {
       <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 overflow-y-auto px-5 py-5 space-y-5">
 
         {/* ── Page header ── */}
-        <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-          <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
-          <div className="relative flex items-center justify-center">
-
-            <Link href="/" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
-            </Link>
-
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Profile</h1>
-
-            <div
-              className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
-              style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-            >
-              <span className="material-symbols-outlined text-lg" style={{ color: PRIMARY }}>
-                manage_accounts
-              </span>
-            </div>
-
-          </div>
-        </header>
+        <PhaseHeader title="Profile" icon="manage_accounts" accentColor={PRIMARY} />
 
         {/* ── Account Hero Card — always primary purple ── */}
         <div
@@ -130,15 +105,6 @@ export default function UserPage() {
             <h2 className="text-[22px] font-black tracking-tight" style={{ color: PRIMARY }}>
               @{user?.username ?? "—"}
             </h2>
-            {joinedDate && (
-              <span
-                className="flex w-fit items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-bold"
-                style={{ background: `${PRIMARY}12`, color: PRIMARY }}
-              >
-                <span className="material-symbols-outlined text-[12px]">calendar_today</span>
-                {joinedDate}
-              </span>
-            )}
           </div>
         </div>
 
@@ -181,7 +147,7 @@ export default function UserPage() {
                 </div>
                 <div className="flex flex-col items-end gap-0.5">
                   <span className="text-[18px] font-black tracking-tight text-primary">
-                    ₹{character.cash}
+                    ₹{new Intl.NumberFormat("en-IN").format(Number(character.cash ?? 0))}
                   </span>
                   <span className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant/50">
                     Cash
@@ -213,7 +179,7 @@ export default function UserPage() {
             {/* Start New Life */}
             <button
               type="button"
-              onClick={() => shelveMutation.mutate()}
+              onClick={() => (hasActiveChar ? shelveMutation.mutate() : router.push("/new-life"))}
               disabled={shelveMutation.isPending}
               className="group flex w-full items-center justify-between px-5 py-4 transition-colors hover:bg-slate-50/60 active:bg-slate-100/60 disabled:opacity-50"
             >

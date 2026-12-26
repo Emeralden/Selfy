@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import Header from "../components/Header";
+import PhaseHeader from "../components/PhaseHeader";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { usePopupStore } from "../store/usePopupStore";
 import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
@@ -71,16 +72,8 @@ function maritalIcon(status: string): string {
   return "person";
 }
 
-// ── Stage icon helper ─────────────────────────────────────────────────────────
-function getStageIcon(stage: string): string {
-  if (stage === "Baby")       return "baby_changing_station";
-  if (stage === "Toddler")    return "child_care";
-  if (stage === "Pre-School") return "toys";
-  if (stage === "School")     return "school";
-  if (stage === "Exam-Prep")  return "menu_book";
-  if (stage === "University") return "account_balance";
-  return "trending_up";
-}
+import { getStageMeta } from "@/lib/stageMeta";
+import ErrorState from "../components/ErrorState";
 
 export default function SelfPage() {
   const queryClient = useQueryClient();
@@ -88,9 +81,14 @@ export default function SelfPage() {
   const showPopup = usePopupStore((s) => s.showPopup);
   const [activeSkillCat, setActiveSkillCat] = useState<SkillCategory | null>(null);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
+  const [showRename, setShowRename] = useState(false);
+  const [newFirst, setNewFirst] = useState("");
+  const [newLast, setNewLast] = useState("");
+
+  const [confirmDropId, setConfirmDropId] = useState<string | null>(null);
 
   // ── Character data (re-uses dashboard's cached query) ────────────────────
-  const { data: character, isLoading } = useQuery({
+  const { data: character, isLoading, isError, refetch } = useQuery({
     queryKey: ["character", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
     enabled: !!charId,
@@ -142,6 +140,20 @@ export default function SelfPage() {
     onError: handleSkillError,
   });
 
+  const renameMutation = useMutation<any, Error, { first_name: string; last_name: string }>({
+    mutationFn: async (body) => (await apiClient.post(`/v3/${charId}/profile/rename`, body)).data,
+    onSuccess: (res) => {
+      setShowRename(false);
+      if (res?.body || res?.title) {
+        showPopup(res.body || res.title, res.title || "Name Updated!", res.icon ?? "badge");
+      }
+      queryClient.invalidateQueries({ queryKey: ["character", charId] });
+      queryClient.invalidateQueries({ queryKey: ["events", charId] });
+      queryClient.invalidateQueries({ queryKey: ["net-worth", charId] });
+    },
+    onError: handleSkillError,
+  });
+
   const isSkillMutating = enrollMutation.isPending || effortMutation.isPending || dropMutation.isPending;
 
   const openSkillModal = (cat: SkillCategory) => {
@@ -154,6 +166,27 @@ export default function SelfPage() {
     setActiveSkillCat(null);
     setSelectedOptionId(null);
   };
+
+  useEffect(() => {
+    if (!activeSkillCat) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !enrollMutation.isPending) {
+        setActiveSkillCat(null);
+        setSelectedOptionId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeSkillCat, enrollMutation.isPending]);
+
+  if (isError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Couldn't load your profile." onRetry={() => refetch()} />
+      </div>
+    );
+  }
 
   // ── Loading ──────────────────────────────────────────────────────────────
   if (isLoading || !character) {
@@ -212,6 +245,9 @@ export default function SelfPage() {
           <div className="vignette-overlay absolute inset-0 bg-slate-950/30" />
 
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Choose ${activeSkillCat.label}`}
             onClick={(e) => e.stopPropagation()}
             className={[
               "relative z-10 flex w-full max-w-sm flex-col overflow-hidden",
@@ -352,42 +388,11 @@ export default function SelfPage() {
         <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 overflow-y-auto px-5 py-5 space-y-5">
 
           {/* ── Page Header ── */}
-          <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-            <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
-            <div className="relative flex items-center justify-center">
-
-              <Link href="/" className="absolute left-0">
-                <button
-                  type="button"
-                  className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                  style={isFemale
-                    ? { background: "rgba(255,0,127,0.08)", border: "1px solid rgba(255,0,127,0.15)" }
-                    : { background: "rgba(29,78,216,0.08)", border: "1px solid rgba(29,78,216,0.15)" }
-                  }
-                >
-                  <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-                </button>
-              </Link>
-
-              <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Self</h1>
-
-              <div
-                className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
-                style={isFemale
-                  ? { background: "rgba(255,0,127,0.08)", border: "1px solid rgba(255,0,127,0.15)" }
-                  : { background: "rgba(29,78,216,0.08)", border: "1px solid rgba(29,78,216,0.15)" }
-                }
-              >
-                <span
-                  className="material-symbols-outlined text-lg"
-                  style={{ color: isFemale ? "#FF007F" : "#1D4ED8" }}
-                >
-                  favorite
-                </span>
-              </div>
-
-            </div>
-          </header>
+          <PhaseHeader
+            title="Self"
+            icon="favorite"
+            accentColor={isFemale ? "#FF007F" : "#1D4ED8"}
+          />
 
           {/* ── Hero Identity Card ── */}
           <div
@@ -411,16 +416,57 @@ export default function SelfPage() {
                   className="inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 text-[11px] font-black text-white"
                   style={frosted}
                 >
-                  <span className="material-symbols-outlined text-[12px]">{getStageIcon(character.stage)}</span>
+                  <span className="material-symbols-outlined text-[12px]">{getStageMeta(character.stage).icon}</span>
                   {character.stage}
                 </span>
 
-                <h2
-                  className="mt-2 text-[24px] font-black leading-tight tracking-tight text-white"
-                  style={{ textShadow: "0 2px 10px rgba(0,0,0,0.2)" }}
-                >
-                  {character.first_name} {character.last_name}
-                </h2>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <h2
+                    className="text-[24px] font-black leading-tight tracking-tight text-white"
+                    style={{ textShadow: "0 2px 10px rgba(0,0,0,0.2)" }}
+                  >
+                    {character.first_name} {character.last_name}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => { setNewFirst(character.first_name); setNewLast(character.last_name); setShowRename(true); }}
+                    className="rounded-lg px-2 py-0.5 text-[10px] font-black text-white/90 active:scale-95"
+                    style={frosted}
+                  >
+                    Rename
+                  </button>
+                </div>
+                {showRename && (
+                  <div className="mt-3 flex flex-wrap gap-2 rounded-2xl bg-white/95 p-3 shadow-lg">
+                    <input
+                      value={newFirst}
+                      onChange={(e) => setNewFirst(e.target.value)}
+                      placeholder="First name"
+                      className="w-28 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                    />
+                    <input
+                      value={newLast}
+                      onChange={(e) => setNewLast(e.target.value)}
+                      placeholder="Last name"
+                      className="w-28 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={renameMutation.isPending}
+                      onClick={() => renameMutation.mutate({ first_name: newFirst, last_name: newLast })}
+                      className="rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-black text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRename(false)}
+                      className="rounded-xl bg-slate-100 px-2.5 py-1.5 text-xs font-black text-slate-500"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
 
                 {location && (
                   <div
@@ -484,6 +530,94 @@ export default function SelfPage() {
 
 
           </div>
+
+          {/* ── Mind, Body & Health ── */}
+          {character.stage !== "Prison" && (
+            <Link
+              href="/lifestyle/health"
+              id="self-health-hub"
+              className="group flex items-center gap-4 rounded-3xl px-4 py-3.5 transition-all duration-200 active:scale-[0.98]"
+              style={{
+                background: "linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%)",
+                border: "1.5px solid rgba(2,132,199,0.22)",
+                boxShadow: "0 4px 20px -4px rgba(2,132,199,0.16), inset 0 1px 0 rgba(255,255,255,0.85)",
+              }}
+            >
+              <div
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform duration-200 group-hover:scale-105"
+                style={{ background: "rgba(2,132,199,0.14)", border: "1.5px solid rgba(2,132,199,0.25)" }}
+              >
+                🩺
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-black tracking-tight text-slate-800">Mind, Body &amp; Health</p>
+                <p className="mt-0.5 truncate text-[11px] font-semibold text-sky-700/80">
+                  Doctor, gym, diet, spa, surgery &amp; wellness
+                </p>
+              </div>
+              <span className="material-symbols-outlined shrink-0 text-[20px] text-sky-500 transition-transform group-hover:translate-x-0.5">
+                chevron_right
+              </span>
+            </Link>
+          )}
+
+          {/* ── Social Profile & Creator Studio ── */}
+          {character.stage !== "Prison" && Number(character.age ?? 0) >= 13 && (() => {
+            const tags: string[] = Array.isArray(character.tags) ? character.tags : [];
+            const followers = Number(character.game_state?.counters?.followers ?? 0);
+            const isVerified = tags.includes("Verified_Creator");
+            const isInfluencer = tags.includes("Influencer");
+            const isCreatorActive = tags.includes("Creator_Active") || isInfluencer || isVerified;
+            const tierLabel = isVerified
+              ? "Verified ✓"
+              : isInfluencer
+                ? "Influencer 🔥"
+                : isCreatorActive
+                  ? "Creator"
+                  : "Launch Profile";
+            const fmtFollowers =
+              followers >= 1_000_000
+                ? `${(followers / 1_000_000).toFixed(1)}M followers`
+                : followers >= 1_000
+                  ? `${(followers / 1_000).toFixed(1)}K followers`
+                  : `${followers.toLocaleString("en-IN")} followers`;
+            return (
+              <Link
+                href="/lifestyle/creator"
+                id="self-creator-hub"
+                className="group flex items-center gap-4 rounded-3xl px-4 py-3.5 transition-all duration-200 active:scale-[0.98]"
+                style={{
+                  background: "linear-gradient(135deg, #FDF2F8 0%, #FCE7F3 100%)",
+                  border: "1.5px solid rgba(219,39,119,0.22)",
+                  boxShadow: "0 4px 20px -4px rgba(219,39,119,0.16), inset 0 1px 0 rgba(255,255,255,0.85)",
+                }}
+              >
+                <div
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-2xl transition-transform duration-200 group-hover:scale-105"
+                  style={{ background: "rgba(219,39,119,0.14)", border: "1.5px solid rgba(219,39,119,0.25)" }}
+                >
+                  📱
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-[15px] font-black tracking-tight text-slate-800">Social Profile</p>
+                    <span
+                      className="shrink-0 rounded-lg px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-pink-700"
+                      style={{ background: "rgba(219,39,119,0.12)", border: "1px solid rgba(219,39,119,0.22)" }}
+                    >
+                      {tierLabel}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] font-semibold text-pink-700/80">
+                    {isCreatorActive ? fmtFollowers : "Start posting reels, podcasts & collabs"}
+                  </p>
+                </div>
+                <span className="material-symbols-outlined shrink-0 text-[20px] text-pink-500 transition-transform group-hover:translate-x-0.5">
+                  chevron_right
+                </span>
+              </Link>
+            );
+          })()}
 
           {/* ── Skills ── */}
           <section className="space-y-3 pb-6">
@@ -549,17 +683,40 @@ export default function SelfPage() {
                       </div>
 
                       <div className="mt-3 flex justify-end gap-2">
-                        <button
-                          type="button"
-                          id={`skill-drop-${skill.option_id}`}
-                          disabled={isSkillMutating}
-                          onClick={() =>
-                            dropMutation.mutate({ category_id: skill.category_id, option_id: skill.option_id })
-                          }
-                          className="rounded-2xl border border-slate-200 bg-white/80 px-3.5 py-2 text-xs font-black text-slate-600 transition hover:bg-white active:scale-95 disabled:opacity-50"
-                        >
-                          Drop
-                        </button>
+                        {confirmDropId === skill.option_id ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isSkillMutating}
+                              onClick={() => setConfirmDropId(null)}
+                              className="rounded-2xl border border-slate-200 bg-white/80 px-3.5 py-2 text-xs font-black text-slate-600 transition hover:bg-white active:scale-95 disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              id={`skill-drop-confirm-${skill.option_id}`}
+                              disabled={isSkillMutating}
+                              onClick={() => {
+                                setConfirmDropId(null);
+                                dropMutation.mutate({ category_id: skill.category_id, option_id: skill.option_id });
+                              }}
+                              className="rounded-2xl bg-rose-500 px-3.5 py-2 text-xs font-black text-white transition active:scale-95 disabled:opacity-50"
+                            >
+                              Confirm Drop
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            id={`skill-drop-${skill.option_id}`}
+                            disabled={isSkillMutating}
+                            onClick={() => setConfirmDropId(skill.option_id)}
+                            className="rounded-2xl border border-slate-200 bg-white/80 px-3.5 py-2 text-xs font-black text-slate-600 transition hover:bg-white active:scale-95 disabled:opacity-50"
+                          >
+                            Drop
+                          </button>
+                        )}
                         <button
                           type="button"
                           id={`skill-effort-${skill.option_id}`}

@@ -2,8 +2,10 @@
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
+import { formatINR } from "@/lib/format";
 import Header from "../../../components/Header";
+import ErrorState from "../../../components/ErrorState";
 import { useMemo } from "react";
 
 const PRIMARY = "#334155"; // Slate-700
@@ -13,7 +15,7 @@ export default function CemeteryDetailsPage() {
   const { charId } = useParams();
 
   // ── Character Details ──────────────────────────────────────────────────────
-  const { data: character, isLoading: isCharLoading } = useQuery<any>({
+  const { data: character, isLoading: isCharLoading, isError: isCharError, refetch: refetchChar } = useQuery<any>({
     queryKey: ["character", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
     enabled: !!charId,
@@ -32,13 +34,23 @@ export default function CemeteryDetailsPage() {
     enabled: !!charId,
   });
 
-  // Extract eulogy (last event) and the rest of the logs
+  const { data: tombstone } = useQuery<any>({
+    queryKey: ["tombstone", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}/tombstone`)).data,
+    enabled: !!charId,
+  });
+
+  // Extract eulogy (dedicated flag first, fallback to last event) and the rest of the logs
   const { eulogy, lifeEvents } = useMemo(() => {
-    if (!events.length) return { eulogy: null, lifeEvents: [] };
+    const flagEulogy = character?.game_state?.flags?.eulogy as string | undefined;
+    if (!events.length) return { eulogy: flagEulogy ? { text: flagEulogy } : null, lifeEvents: [] };
     const sorted = [...events].sort((a, b) => a.age - b.age);
+    if (flagEulogy) {
+      return { eulogy: { text: flagEulogy }, lifeEvents: sorted.filter((e) => e.text !== flagEulogy) };
+    }
     const last = sorted.pop();
     return { eulogy: last, lifeEvents: sorted };
-  }, [events]);
+  }, [events, character]);
 
   const isLoading = isCharLoading || isEventsLoading;
 
@@ -56,6 +68,15 @@ export default function CemeteryDetailsPage() {
         events: map.get(age) || [],
       }));
   }, [lifeEvents]);
+
+  if (isCharError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Could not load cemetery record." onRetry={() => refetchChar()} />
+      </div>
+    );
+  }
 
   if (isLoading || !character) {
     return (
@@ -88,13 +109,12 @@ export default function CemeteryDetailsPage() {
         >
           <div className="relative z-10 flex flex-col items-center justify-center text-center">
             
-            <Link href="/user/cemetery" className="absolute left-0 top-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-150 hover:bg-white/10 active:scale-95"
-              >
-                <span className="material-symbols-outlined text-slate-300">arrow_back</span>
-              </button>
+            <Link
+              href="/user/cemetery"
+              aria-label="Back to cemetery"
+              className="absolute left-0 top-0 flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-150 hover:bg-white/10 active:scale-95"
+            >
+              <span className="material-symbols-outlined text-slate-300">arrow_back</span>
             </Link>
 
             {/* Avatar portrait */}
@@ -104,7 +124,7 @@ export default function CemeteryDetailsPage() {
               {character.avatar_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img 
-                  src={character.avatar_url} 
+                  src={resolveAvatarUrl(character.avatar_url) ?? ""} 
                   alt="Avatar" 
                   className="absolute h-full w-full object-cover scale-[1.2] translate-y-[0.5rem] grayscale-[0.2]" 
                 />
@@ -122,8 +142,18 @@ export default function CemeteryDetailsPage() {
               {character.first_name} {character.last_name}
             </h1>
             <p className="mt-1 text-[13px] font-bold uppercase tracking-widest text-slate-300">
-              Lived {character.age} years
+              Lived {character.age} years · Gen {tombstone?.generation ?? character.game_state?.generation ?? 1}
             </p>
+            {tombstone?.badge && (
+              <div className="mt-3 inline-flex flex-col items-center rounded-2xl border border-amber-300/30 bg-amber-400/10 px-4 py-2">
+                <span className="text-[13px] font-black text-amber-100">
+                  {tombstone.badge.emoji} {tombstone.badge.label}
+                </span>
+                <span className="text-[11px] italic text-amber-100/75">
+                  &ldquo;{tombstone.badge.quip}&rdquo;
+                </span>
+              </div>
+            )}
 
             {/* Eulogy */}
             {eulogy && (
@@ -155,7 +185,7 @@ export default function CemeteryDetailsPage() {
               <span className="text-[12px] font-black uppercase tracking-widest text-slate-500">Final Net Worth</span>
             </div>
             <span className="text-3xl font-black tracking-tight text-slate-800">
-              ₹{netWorthData?.net_worth?.toLocaleString() || character.cash.toLocaleString()}
+              {formatINR(netWorthData?.net_worth ?? character.cash)}
             </span>
           </div>
         </div>

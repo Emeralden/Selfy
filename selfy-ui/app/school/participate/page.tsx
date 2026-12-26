@@ -4,12 +4,14 @@ import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
 import PhaseHeader from "@/app/components/PhaseHeader";
+import ErrorState from "@/app/components/ErrorState";
 import ChoicePicker from "@/app/components/ChoicePicker";
 import { ActionList } from "@/app/components/ActionCard";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { useActionHandler, type PhaseAction } from "@/lib/useActionHandler";
 import { usePopupStore } from "@/app/store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
+import { CLUB_ACTION_IDS } from "./clubActions";
 
 type ClubInfo = { club: string; emoji: string; key: string } | { club: null };
 
@@ -27,7 +29,7 @@ export default function ParticipatePage() {
     enabled: !!rawCharId,
   });
 
-  const { data: clubInfo, isLoading: clubInfoLoading } = useQuery<ClubInfo>({
+  const { data: clubInfo, isLoading: clubInfoLoading, isError: clubError, refetch: refetchClub } = useQuery<ClubInfo>({
     queryKey: ["participate-club", charId],
     queryFn: async () => (await apiClient.get(`/participate/${charId}/club`)).data,
     enabled: !!rawCharId,
@@ -47,9 +49,10 @@ export default function ParticipatePage() {
 
   const clubCardLoading = !rawCharId || clubInfoLoading || clubsLoading;
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, pendingActionId, isPending } = useActionHandler({
     phase: "participate",
     charId,
+    charAge: character?.age,
     popupIcon: "emoji_events",
     extraInvalidate: [["participate-actions", charId]],
   });
@@ -59,7 +62,9 @@ export default function ParticipatePage() {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["participate-club", charId] });
       queryClient.invalidateQueries({ queryKey: ["participate-clubs", charId] });
+      queryClient.invalidateQueries({ queryKey: ["participate-actions", charId] });
       queryClient.invalidateQueries({ queryKey: ["character", charId] });
+      queryClient.invalidateQueries({ queryKey: ["events", charId] });
       showPopup(data?.body ?? "You've left the club.", data?.title ?? "Left the Club 👋", "emoji_events");
     },
     onError: () => showPopup("Something went wrong.", "Oops!", "error"),
@@ -83,6 +88,7 @@ export default function ParticipatePage() {
 
   const hasClub = !!clubInfo?.club;
   const clubsUnlocked = availableClubs.length > 0 || hasClub;
+  const generalActivities = activities.filter((a) => !CLUB_ACTION_IDS.has(a.id));
 
   return (
     <>
@@ -101,7 +107,9 @@ export default function ParticipatePage() {
         <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 space-y-5 overflow-y-auto px-5 py-5">
           <PhaseHeader title="Participate" icon="emoji_events" backHref="/school" accentColor="#F59E0B" />
 
-          {clubCardLoading ? (
+          {clubError ? (
+            <ErrorState message="Could not load club status." onRetry={() => refetchClub()} />
+          ) : clubCardLoading ? (
             <div
               className="animate-pulse rounded-3xl p-5"
               style={{ background: "linear-gradient(135deg,#F5F3FF,#EDE9FE)", border: "1.5px solid rgba(139,92,246,0.15)", minHeight: "88px" }}
@@ -118,29 +126,27 @@ export default function ParticipatePage() {
                 boxShadow: "0 8px 24px -8px rgba(109,40,217,0.35)",
               }}
             >
-              <div className="relative z-10 flex items-center justify-between">
-                <div>
+              <div className="relative z-10 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => router.push("/school/participate/club")}
+                  className="min-w-0 flex-1 text-left transition-opacity hover:opacity-90"
+                >
                   <p className="text-[11px] font-black uppercase tracking-[0.18em] text-purple-200/70">Active Club</p>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="text-3xl">{(clubInfo as { club: string; emoji: string }).emoji}</span>
-                    <h2 className="text-2xl font-black tracking-tight text-white">
+                    <h2 className="truncate text-2xl font-black tracking-tight text-white">
                       {(clubInfo as { club: string }).club}
                     </h2>
                   </div>
-                  <div
-                    className="mt-2 inline-flex items-center gap-1.5 rounded-xl px-3 py-1"
-                    style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(10px)", border: "1px solid rgba(255,255,255,0.25)" }}
-                  >
-                    <span className="text-[12px] font-black tracking-wide text-white">Member in good standing</span>
-                  </div>
-                </div>
+                </button>
 
                 <button
                   id="participate-leave-club"
                   type="button"
                   onClick={handleLeaveClub}
                   disabled={leaveClubMutation.isPending}
-                  className="rounded-2xl px-4 py-2 text-[12px] font-black tracking-wide transition-all duration-150 active:scale-95 disabled:opacity-50"
+                  className="shrink-0 rounded-2xl px-4 py-2 text-[12px] font-black tracking-wide transition-all duration-150 active:scale-95 disabled:opacity-50"
                   style={{ background: "rgba(0,0,0,0.20)", color: "#fff", border: "1.5px solid rgba(255,255,255,0.25)" }}
                 >
                   {leaveClubMutation.isPending ? "Leaving…" : "Leave"}
@@ -194,8 +200,8 @@ export default function ParticipatePage() {
             </div>
           )}
 
-          <ActionList actions={activities} onSelect={handleAction} disabled={isPending} idPrefix="participate-action" />
-          {activities.length === 0 && <div className="pb-6" />}
+          <ActionList actions={generalActivities} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="participate-action" />
+          {generalActivities.length === 0 && <div className="pb-6" />}
         </main>
       </div>
     </>

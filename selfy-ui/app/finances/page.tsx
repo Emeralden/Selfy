@@ -1,10 +1,25 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Header from "../components/Header";
+import PhaseHeader from "../components/PhaseHeader";
+import ErrorState from "../components/ErrorState";
+import { CoreActionGrid } from "../components/ActionCard";
 import { useCharacterStore } from "../store/useCharacterStore";
+import type { PhaseAction } from "@/lib/useActionHandler";
 import { apiClient } from "@/lib/apiClient";
+
+type GatedAssetHub = PhaseAction & { minAge?: number };
+
+const WEALTH_ASSET_HUBS: GatedAssetHub[] = [
+  { id: "market", label: "Stock Market", description: "", emoji: "📈", theme: "sky", route: "/lifestyle/market", action_type: "static", yearly_limit: 99, minAge: 18 },
+  { id: "real_estate", label: "Real Estate", description: "", emoji: "🏘️", theme: "indigo", route: "/lifestyle/real-estate", action_type: "static", yearly_limit: 99, minAge: 18 },
+  { id: "garage", label: "Garage", description: "", emoji: "🏎️", theme: "red", route: "/lifestyle/garage", action_type: "static", yearly_limit: 99, minAge: 18 },
+  { id: "bazaar", label: "Bazaar", description: "", emoji: "🛒", theme: "joy", route: "/lifestyle/bazaar", action_type: "static", yearly_limit: 99, minAge: 10 },
+  { id: "jewelry", label: "Jewelry", description: "", emoji: "💎", theme: "teal", route: "/lifestyle/jewelry", action_type: "static", yearly_limit: 99, minAge: 18 },
+];
 
 type Investment = {
   id: string;
@@ -162,16 +177,26 @@ function DropdownCard({
 }
 
 export default function FinancesPage() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const charId = useCharacterStore((s) => s.charId);
   const authUser = queryClient.getQueryData<AuthUser>(["authMe"]);
   const activeCharId = charId ?? authUser?.active_character_id ?? "";
 
-  const { data: character, isLoading } = useQuery<Character>({
+  const { data: character, isLoading, isError, refetch } = useQuery<Character>({
     queryKey: ["character", activeCharId],
     queryFn: async () => (await apiClient.get(`/character/${activeCharId}`)).data,
     enabled: !!activeCharId,
   });
+
+  if (isError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Couldn't load your finances." onRetry={() => refetch()} />
+      </div>
+    );
+  }
 
   if (isLoading || !character) {
     return (
@@ -187,7 +212,11 @@ export default function FinancesPage() {
 
   const cash = character.cash ?? 0;
   const income = character.salary ?? character.monthly_income ?? character.income ?? 0;
-  const expenses = character.monthly_expenses ?? character.expenses ?? 0;
+  const gs = (character as any).game_state ?? {};
+  const startupVal = Number(gs?.counters?.startup_valuation ?? 0);
+  const startupEquity = Number(gs?.counters?.startup_equity ?? 100);
+  const isFounder = Array.isArray((character as any).tags) && (character as any).tags.includes("Startup_Founder") && startupVal > 0;
+  const businessValue = isFounder ? Math.round(startupVal * (startupEquity / 100)) : 0;
   const investmentTotal = investments.reduce((sum, item) => sum + item.current_value, 0);
   const assetTotal = assets.reduce((sum, item) => sum + item.current_value, 0);
   const debtTotal = debts.reduce((sum, item) => sum + item.remaining_balance, 0);
@@ -203,17 +232,17 @@ export default function FinancesPage() {
     },
     {
       label: "Income",
-      value: income ? formatCurrency(income) : "Not tracked",
+      value: income ? formatCurrency(income) : "Unemployed",
       icon: "payment_arrow_down",
       tone: "#00D0FF",
       note: "Annual",
     },
     {
-      label: "Expenses",
-      value: expenses ? formatCurrency(expenses) : "Not tracked",
+      label: "Debt",
+      value: formatCurrency(debtTotal),
       icon: "receipt_long",
       tone: "#FF9500",
-      note: "monthly",
+      note: `${debts.length} active`,
     },
     {
       label: "Investments",
@@ -230,11 +259,11 @@ export default function FinancesPage() {
       note: `${assets.length} owned`,
     },
     {
-      label: "Debt",
-      value: formatCurrency(debtTotal),
-      icon: "credit_card",
-      tone: "#FF2A55",
-      note: "",
+      label: "Businesses",
+      value: formatCurrency(businessValue),
+      icon: "storefront",
+      tone: "#F59E0B",
+      note: isFounder ? "Startup Equity" : "None",
     },
   ];
 
@@ -261,32 +290,16 @@ export default function FinancesPage() {
     detail: `principal ${formatCurrency(debt.principal)}`,
   }));
 
+  const inPrison = character.stage === "Prison";
+  const age = Number(character.age ?? 0);
+  const assetHubs = inPrison ? [] : WEALTH_ASSET_HUBS.filter((h) => age >= (h.minAge ?? 0));
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F8FAF7]">
       <Header />
 
       <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 space-y-5 overflow-y-auto px-5 py-5">
-        <header className="relative overflow-hidden rounded-3xl border border-white/50 bg-white/75 px-5 py-3 shadow-sm backdrop-blur-xl">
-          <div className="absolute inset-0 bg-linear-to-br from-emerald-50/80 via-transparent to-amber-50/70" />
-          <div className="relative flex items-center justify-center">
-            <Link href="/" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/15 bg-emerald-500/10 shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
-            </Link>
-
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Finances</h1>
-
-            <div className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-500/15 bg-emerald-500/10 shadow-inner">
-              <span className="material-symbols-outlined text-lg text-emerald-600">
-                account_balance_wallet
-              </span>
-            </div>
-          </div>
-        </header>
+        <PhaseHeader title="Finances & Assets" icon="account_balance_wallet" accentColor="#059669" />
 
         <section className="relative overflow-hidden rounded-[2rem] bg-[#065F46] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,95,70,0.6)]">
           <div className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-emerald-300/30 blur-3xl" />
@@ -332,6 +345,19 @@ export default function FinancesPage() {
           </div>
         </section>
 
+        {assetHubs.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-[10px] font-black uppercase tracking-widest text-slate-400">
+              Wealth, Property &amp; Shopping
+            </h2>
+            <CoreActionGrid
+              actions={assetHubs}
+              onSelect={(action) => action.route && router.push(action.route)}
+              idPrefix="finances-hub"
+            />
+          </section>
+        )}
+
         {/* ── Career & Salary ── */}
         <section className="flex items-center justify-between gap-3 rounded-3xl border border-white/60 bg-white/80 px-4 py-4 shadow-sm backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-3.5">
@@ -355,7 +381,7 @@ export default function FinancesPage() {
             href="/office"
             className="shrink-0 rounded-2xl bg-sky-50 px-3.5 py-2 text-xs font-black text-sky-700 transition hover:bg-sky-100 active:scale-95"
           >
-            /office ↗
+            Office ↗
           </Link>
         </section>
 
@@ -382,10 +408,21 @@ export default function FinancesPage() {
           <DropdownCard
             title="Businesses"
             icon="storefront"
-            total={0}
+            total={businessValue}
             tone="#D97706"
-            items={[]}
-            emptyText="Businesses are not tracked yet."
+            items={
+              isFounder
+                ? [
+                    {
+                      id: "startup",
+                      name: `Startup (${String(gs?.flags?.startup_stage ?? "Bootstrapped")})`,
+                      meta: `${startupEquity}% equity of ${formatCurrency(startupVal)} valuation`,
+                      value: businessValue,
+                    },
+                  ]
+                : []
+            }
+            emptyText="No active startup founded yet."
           />
 
           <DropdownCard

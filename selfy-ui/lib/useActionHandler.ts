@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import { usePopupStore, type QueuedScenario } from "@/app/store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
+import { syncOutcomeToCache } from "@/lib/querySync";
 import type { ChoiceAction } from "@/app/components/ChoicePicker";
 
 export interface PhaseAction {
@@ -31,6 +32,8 @@ export interface ActionResult {
   icon?: string;
   deleted?: boolean;
   unfriend?: boolean;
+  character?: any;
+  new_events?: { id: string; age: number; text: string }[];
   scenarios?: QueuedScenario[];
   follow_up_scenarios?: QueuedScenario[];
 }
@@ -60,8 +63,12 @@ export function useActionHandler({
   const queryClient = useQueryClient();
 
   const [pendingChoice, setPendingChoice] = useState<ChoiceAction | null>(null);
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
 
   const mutation = useMutation<ActionResult, Error, { actionId: string; outcome?: string }>({
+    onMutate: ({ actionId }) => {
+      setPendingActionId(actionId);
+    },
     mutationFn: async ({ actionId, outcome }) =>
       (
         await apiClient.post(endpoint ?? `/${phase}/${charId}/action`, {
@@ -71,19 +78,25 @@ export function useActionHandler({
       ).data,
 
     onSuccess: (data) => {
+      setPendingChoice(null);
       if (data.scenarios && data.scenarios.length > 0) {
-        usePopupStore.getState().enqueueScenarios(
+        usePopupStore.getState().resolveWithScenarios(
           data.scenarios.map((sc) => ({ ...sc, icon: sc.icon || popupIcon }))
         );
       } else if (data.body || data.title) {
-        showPopup(data.body, data.title, data.icon || popupIcon);
-        if (data.follow_up_scenarios?.length) {
-          usePopupStore.getState().enqueueScenarios(data.follow_up_scenarios);
-        }
+        const primary: QueuedScenario = {
+          title: data.title,
+          text_base: data.body,
+          icon: data.icon || popupIcon,
+          choices: [],
+        };
+        usePopupStore.getState().resolveWithScenarios([
+          primary,
+          ...(data.follow_up_scenarios ?? []),
+        ]);
       }
 
-      queryClient.invalidateQueries({ queryKey: ["character", charId] });
-      queryClient.invalidateQueries({ queryKey: ["events", charId] });
+      syncOutcomeToCache(queryClient, charId, data, true);
       for (const key of extraInvalidate) {
         queryClient.invalidateQueries({ queryKey: key });
       }
@@ -93,6 +106,10 @@ export function useActionHandler({
     onError: (err: Error) => {
       const axiosError = err as AxiosError<{ detail?: string }>;
       showPopup(axiosError.response?.data?.detail ?? "Something went wrong.", "Oops!", "error");
+    },
+
+    onSettled: () => {
+      setPendingActionId(null);
     },
   });
 
@@ -146,7 +163,6 @@ export function useActionHandler({
     if (!pendingChoice) return;
     const actionId = pendingChoice.id;
     mutation.mutate({ actionId, outcome: outcomeKey });
-    setTimeout(() => setPendingChoice(null), 350);
   }
 
   function dismissChoice() {
@@ -158,6 +174,7 @@ export function useActionHandler({
     pickOutcome,
     dismissChoice,
     pendingChoice,
+    pendingActionId,
     isPending: mutation.isPending,
   };
 }

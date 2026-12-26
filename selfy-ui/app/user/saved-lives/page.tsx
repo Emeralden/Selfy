@@ -2,10 +2,12 @@
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useCharacterStore } from "../../store/useCharacterStore";
+import { usePopupStore } from "../../store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
 import Header from "../../components/Header";
+import PhaseHeader from "../../components/PhaseHeader";
 import { getStageMeta } from "@/lib/stageMeta";
 
 // Stage icon helper — delegates to shared lib
@@ -30,6 +32,7 @@ export default function SavedLivesPage() {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [slidingOut, setSlidingOut] = useState<string | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearConfirmTimer = () => {
     if (confirmTimerRef.current) {
@@ -37,6 +40,16 @@ export default function SavedLivesPage() {
       confirmTimerRef.current = null;
     }
   };
+
+  useEffect(() => {
+    return () => {
+      clearConfirmTimer();
+      if (slideTimerRef.current) {
+        clearTimeout(slideTimerRef.current);
+        slideTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const requestDelete = (charId: string) => {
     clearConfirmTimer();
@@ -57,15 +70,17 @@ export default function SavedLivesPage() {
       setConfirmingDelete(null);
       setSlidingOut(charId);
       // After animation completes, yank from cache (no refetch flicker)
-      setTimeout(() => {
+      slideTimerRef.current = setTimeout(() => {
         setSlidingOut(null);
         queryClient.setQueryData(["saved-characters"], (old: any[] | undefined) =>
           (old ?? []).filter((c: any) => c.id !== charId),
         );
       }, 600);
     },
-    onError: () => {
+    onError: (err: any) => {
       setConfirmingDelete(null);
+      const detail = err?.response?.data?.detail || "Couldn't delete that save — please try again.";
+      usePopupStore.getState().showPopup(String(detail), "Oops!", "error");
     },
   });
 
@@ -75,11 +90,19 @@ export default function SavedLivesPage() {
       (await apiClient.post(`/character/${charId}/resume`)).data,
     onSuccess: (_data, charId) => {
       setCharId(charId);
+      // Sync authMe immediately so AuthGuard never bounces on stale active_character_id
+      queryClient.setQueryData(["authMe"], (old: any) =>
+        old ? { ...old, active_character_id: charId } : old,
+      );
       // Invalidate all relevant caches — previous active char is now a saved life
       queryClient.invalidateQueries({ queryKey: ["authMe"] });
       queryClient.invalidateQueries({ queryKey: ["character"] });
       queryClient.invalidateQueries({ queryKey: ["saved-characters"] });
       router.push("/");
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || "Couldn't resume that life — please try again.";
+      usePopupStore.getState().showPopup(String(detail), "Oops!", "error");
     },
   });
 
@@ -90,33 +113,7 @@ export default function SavedLivesPage() {
       <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 overflow-y-auto px-5 py-5 space-y-5">
 
         {/* ── Page header ── */}
-        <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-          <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
-          <div className="relative flex items-center justify-center">
-
-            <Link href="/user" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
-            </Link>
-
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Saved Lives</h1>
-
-            <div
-              className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
-              style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-            >
-              <span className="material-symbols-outlined text-lg" style={{ color: PRIMARY }}>
-                bookmarks
-              </span>
-            </div>
-
-          </div>
-        </header>
+        <PhaseHeader title="Saved Lives" icon="bookmarks" backHref="/user" accentColor={PRIMARY} />
 
         {/* ── Loading ── */}
         {isLoading && (
@@ -142,14 +139,12 @@ export default function SavedLivesPage() {
                 Start a new life from your profile to save your current character.
               </p>
             </div>
-            <Link href="/user">
-              <button
-                type="button"
-                className="rounded-2xl px-5 py-2.5 text-[13px] font-black text-white transition-all active:scale-95"
-                style={{ background: PRIMARY }}
-              >
-                Back to Profile
-              </button>
+            <Link
+              href="/user"
+              className="rounded-2xl px-5 py-2.5 text-[13px] font-black text-white transition-all active:scale-95"
+              style={{ background: PRIMARY }}
+            >
+              Back to Profile
             </Link>
           </div>
         )}
@@ -226,17 +221,18 @@ export default function SavedLivesPage() {
                   {/* Cash + actions */}
                   <div className="flex flex-col items-end gap-2">
                     <span className="text-[15px] font-black tracking-tight text-primary">
-                      ₹{char.cash}
+                      ₹{new Intl.NumberFormat("en-IN").format(Number(char.cash ?? 0))}
                     </span>
                     <div className="flex items-center gap-2">
 
                       {/* Delete icon — arms the overlay */}
                       <button
                         type="button"
+                        aria-label={`Delete ${char.first_name} ${char.last_name}`}
                         onClick={() => requestDelete(char.id)}
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-100 bg-slate-50 text-slate-400 transition-all hover:border-red-100 hover:bg-red-50 hover:text-red-400 active:scale-95"
                       >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
+                        <span aria-hidden="true" className="material-symbols-outlined text-[16px]">delete</span>
                       </button>
 
                       {/* Resume */}

@@ -21,6 +21,7 @@ type SchoolSummary = {
   status: { label: string; emoji: string };
   dropped_out: boolean;
   has_tuition: boolean;
+  tuition_track?: string;
 };
 
 const SOCIAL_PILLS = [
@@ -51,7 +52,7 @@ export default function SchoolPage() {
     enabled: !!charId && character?.age != null,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, pendingActionId, isPending } = useActionHandler({
     phase: "school",
     charId,
     charAge: character?.age,
@@ -70,6 +71,10 @@ export default function SchoolPage() {
       queryClient.invalidateQueries({ queryKey: ["character", charId] });
       queryClient.invalidateQueries({ queryKey: ["school-actions", charId] });
       queryClient.invalidateQueries({ queryKey: ["school-summary", charId] });
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || "Couldn't leave tuition — please try again.";
+      showPopup(String(detail), "Oops!", "error");
     },
   });
 
@@ -263,7 +268,9 @@ export default function SchoolPage() {
                   </div>
                   <div>
                     <p className="text-[15px] font-black tracking-tight text-emerald-900">Tuition</p>
-                    <p className="text-[11px] font-bold text-emerald-600/80">Stream: JEE</p>
+                    <p className="text-[11px] font-bold text-emerald-600/80">
+                      Stream: {(summary?.tuition_track ?? "jee").toUpperCase()}
+                    </p>
                   </div>
                 </div>
 
@@ -286,8 +293,8 @@ export default function SchoolPage() {
           )}
 
           <CohortPills pills={SOCIAL_PILLS} />
-          <CoreActionGrid actions={coreActions} onSelect={handleAction} disabled={isPending} idPrefix="school-core" />
-          <ActionList actions={regularActions} onSelect={handleAction} disabled={isPending} idPrefix="school-age" />
+          <CoreActionGrid actions={coreActions} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="school-core" />
+          <ActionList actions={regularActions} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="school-age" />
           {regularActions.length === 0 && <div className="pb-6" />}
         </main>
       </div>

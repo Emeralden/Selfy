@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Header from "../components/Header";
 import PhaseHeader from "../components/PhaseHeader";
@@ -14,6 +15,7 @@ import { apiClient } from "@/lib/apiClient";
 import { levelColor } from "@/lib/levelColors";
 
 export default function ExamPrepPage() {
+  const router = useRouter();
   const charId = useCharacterStore((s) => s.charId) ?? "";
   const queryClient = useQueryClient();
   const showPopup = usePopupStore((s) => s.showPopup);
@@ -36,7 +38,7 @@ export default function ExamPrepPage() {
     enabled: !!charId && character?.age != null,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, pendingActionId, isPending } = useActionHandler({
     phase: "exam-prep",
     charId,
     popupIcon: "menu_book",
@@ -46,15 +48,24 @@ export default function ExamPrepPage() {
   const resultMutation = useMutation<{ title: string; body: string; scenarios?: unknown[] }, Error, string>({
     mutationFn: async (choice) =>
       (await apiClient.post(`/life/${charId}/prompt-choice`, { event_id: "result_day_choice", choice_id: choice })).data,
-    onSuccess: (data) => {
+    onSuccess: (data, choice) => {
       if (data.scenarios && data.scenarios.length > 0) {
         usePopupStore.getState().enqueueScenarios(data.scenarios as never);
       } else {
         showPopup(data.body, data.title, "grading");
       }
-      for (const key of ["character", "exam-rank", "exam-actions", "events"]) {
+      for (const key of ["character", "exam-rank", "exam-actions", "events", "university-standing", "npcs"]) {
         queryClient.invalidateQueries({ queryKey: [key, charId] });
       }
+      if (choice === "accept" || choice === "accept_cet") {
+        router.push("/university");
+      } else if (choice === "quit_uni") {
+        router.push("/");
+      }
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || "Couldn't submit your choice — please try again.";
+      showPopup(String(detail), "Oops!", "error");
     },
   });
 
@@ -204,7 +215,7 @@ export default function ExamPrepPage() {
             ]}
           />
 
-          <ActionList actions={ageActions} onSelect={handleAction} disabled={isPending} idPrefix="exam-age" />
+          <ActionList actions={ageActions} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="exam-age" />
           {ageActions.length === 0 && <div className="pb-6" />}
         </main>
       </div>

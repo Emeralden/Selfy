@@ -16,22 +16,39 @@ export function resolveAvatarUrl(url?: string | null): string | undefined {
   return url;
 }
 
+let refreshPromise: Promise<void> | null = null;
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    const isRefreshEndpoint = originalRequest.url?.includes('/auth/refresh');
+    const url: string = originalRequest?.url || '';
+    const isAuthBypass =
+      url.includes('/auth/refresh') ||
+      url.includes('/auth/login') ||
+      url.includes('/auth/register');
 
-    if (error.response?.status === 401 && !originalRequest._retry && !isRefreshEndpoint) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthBypass) {
       originalRequest._retry = true;
 
       try {
-   
-        await apiClient.post('/auth/refresh');
-        
+        if (!refreshPromise) {
+          refreshPromise = apiClient
+            .post('/auth/refresh')
+            .then(() => undefined)
+            .finally(() => {
+              refreshPromise = null;
+            });
+        }
+        await refreshPromise;
         return apiClient(originalRequest);
-      } catch (refreshError) {
-        window.location.href = '/login';
+      } catch {
+        if (
+          typeof window !== 'undefined' &&
+          !['/login', '/register'].includes(window.location.pathname)
+        ) {
+          window.location.href = '/login';
+        }
         return Promise.reject(error);
       }
     }
