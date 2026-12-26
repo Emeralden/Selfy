@@ -119,6 +119,7 @@ export default function DrawingCanvas({ onDone, isLoading = false }: DrawingCanv
         <div className="flex items-center gap-3">
           {COLORS.map((c) => (
             <button
+              type="button"
               key={c.name}
               onClick={() => setColor(c.hex)}
               className="transition-all duration-150 active:scale-90"
@@ -137,6 +138,7 @@ export default function DrawingCanvas({ onDone, isLoading = false }: DrawingCanv
           ))}
         </div>
         <button
+          type="button"
           onClick={clearCanvas}
           disabled={isEmpty}
           className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-bold text-slate-400 hover:bg-rose-50 hover:text-rose-500 active:scale-95 transition-all disabled:opacity-30 disabled:pointer-events-none"
@@ -152,6 +154,7 @@ export default function DrawingCanvas({ onDone, isLoading = false }: DrawingCanv
       {/* Done button */}
       <div className="px-5 py-4">
         <button
+          type="button"
           id="drawing-done"
           onClick={() => onDone(canvasRef.current!.toDataURL("image/png"))}
           disabled={isLoading}

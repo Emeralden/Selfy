@@ -24,14 +24,13 @@ export default function PhaseHeader({
     <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
       <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
       <div className="relative flex items-center justify-center">
-        <Link href={backHref} className="absolute left-0">
-          <button
-            type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-            style={{ background: bg, border }}
-          >
-            <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-          </button>
+        <Link
+          href={backHref}
+          aria-label="Go back"
+          className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
+          style={{ background: bg, border }}
+        >
+          <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
         </Link>
 
         <div className="min-w-0 px-12 text-center">

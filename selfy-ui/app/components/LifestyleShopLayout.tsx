@@ -1,12 +1,15 @@
 "use client";
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import Header from "@/app/components/Header";
+import ErrorState from "@/app/components/ErrorState";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { usePopupStore } from "@/app/store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
+import { formatINR } from "@/lib/format";
 
 export type CatalogItem = {
   id: string;
@@ -40,29 +43,10 @@ export type CatalogGroup = {
   items: CatalogItem[];
 };
 
-type InvestmentHolding = {
-  id: string;
-  name: string;
-  type: string;
-  purchase_price: number;
-  current_value: number;
-  purchased_at_age: number;
-};
-
-type DebtHolding = {
-  id: string;
-  type: string;
-  principal: number;
-  remaining_balance: number;
-  interest_rate: number;
-};
-
 type CatalogResponse = {
   cash: number;
   age: number;
   groups: CatalogGroup[];
-  investments?: InvestmentHolding[];
-  debts?: DebtHolding[];
 };
 
 type TxResponse = {
@@ -77,28 +61,17 @@ type ActionSpec = {
 };
 
 export type LifestyleSectionProps = {
-  section: "bazaar" | "estate" | "leisure";
+  section: "bazaar";
   title: string;
   icon: string;
   color: string;
   tintBg: string;
   glow: string;
+  backHref?: string;
+  footer?: ReactNode;
   actionForItem: (groupKind: string | null | undefined, item: CatalogItem, mode?: "cash" | "emi") => ActionSpec;
   actionLabel: (groupKind: string | null | undefined, item: CatalogItem) => string;
 };
-
-const formatINR = (amount: number) =>
-  new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(amount);
-
-const titleCase = (value: string) =>
-  value
-    .replaceAll("_", " ")
-    .toLowerCase()
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 export default function LifestyleShopLayout({
   section,
@@ -107,6 +80,8 @@ export default function LifestyleShopLayout({
   color,
   tintBg,
   glow,
+  backHref = "/lifestyle",
+  footer,
   actionForItem,
   actionLabel,
 }: LifestyleSectionProps) {
@@ -114,7 +89,7 @@ export default function LifestyleShopLayout({
   const charId = useCharacterStore((s) => s.charId) ?? "";
   const showPopup = usePopupStore((s) => s.showPopup);
 
-  const { data, isLoading } = useQuery<CatalogResponse>({
+  const { data, isLoading, isError, refetch } = useQuery<CatalogResponse>({
     queryKey: ["lifestyle-catalog", charId, section],
     queryFn: async () => (await apiClient.get(`/lifestyle/${charId}/catalog`, { params: { section } })).data,
     enabled: !!charId,
@@ -128,6 +103,8 @@ export default function LifestyleShopLayout({
       queryClient.invalidateQueries({ queryKey: ["character", charId] });
       queryClient.invalidateQueries({ queryKey: ["lifestyle-catalog", charId, section] });
       queryClient.invalidateQueries({ queryKey: ["events", charId] });
+      queryClient.invalidateQueries({ queryKey: ["net-worth", charId] });
+      queryClient.invalidateQueries({ queryKey: ["finances", charId] });
     },
     onError: (err) => {
       const detail = (err as AxiosError<{ detail?: string }>).response?.data?.detail;
@@ -136,8 +113,6 @@ export default function LifestyleShopLayout({
   });
 
   const cash = data?.cash ?? 0;
-  const investments = data?.investments ?? [];
-  const debts = data?.debts ?? [];
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
@@ -148,14 +123,13 @@ export default function LifestyleShopLayout({
         <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
           <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
           <div className="relative flex items-center justify-center">
-            <Link href="/lifestyle" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                style={{ background: `${color}12`, border: `1px solid ${color}20` }}
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
+            <Link
+              href={backHref}
+              aria-label="Go back"
+              className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
+              style={{ background: `${color}12`, border: `1px solid ${color}20` }}
+            >
+              <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
             </Link>
 
             <h1 className="text-2xl font-black tracking-tight text-slate-800/95">{title}</h1>
@@ -187,7 +161,7 @@ export default function LifestyleShopLayout({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {section !== "leisure" && (
+            {backHref !== "/finances" && (
               <Link
                 href="/finances"
                 className="rounded-xl bg-white/80 px-3 py-1.5 text-[11px] font-black text-slate-700 shadow-xs transition hover:bg-white"
@@ -201,81 +175,14 @@ export default function LifestyleShopLayout({
           </div>
         </div>
 
+        {isError && (
+          <ErrorState message={`Could not load ${title.toLowerCase()}.`} onRetry={() => refetch()} />
+        )}
+
         {isLoading && (
           <div className="rounded-3xl border border-slate-100 bg-white/70 px-5 py-10 text-center text-sm font-bold text-slate-400">
             Loading {title.toLowerCase()}...
           </div>
-        )}
-
-        {/* Estate holdings: active investments & debts */}
-        {section === "estate" && investments.length > 0 && (
-          <section className="space-y-2.5">
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-slate-700">Your Investments</h2>
-              <p className="text-[11px] font-semibold text-slate-400">Cash out anytime at current market value.</p>
-            </div>
-            {investments.map((inv) => {
-              const delta = inv.current_value - inv.purchase_price;
-              return (
-                <div
-                  key={inv.id}
-                  className="flex items-center justify-between gap-3 rounded-3xl border border-indigo-100 bg-white/85 px-4 py-3.5 shadow-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14px] font-black text-slate-800">{inv.name}</p>
-                    <p className="text-[11px] font-semibold text-slate-400">
-                      {titleCase(inv.type)} · Bought at {formatINR(inv.purchase_price)} (Age {inv.purchased_at_age})
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[14px] font-black text-slate-800">{formatINR(inv.current_value)}</p>
-                    <p className={`text-[11px] font-bold ${delta >= 0 ? "text-emerald-600" : "text-rose-500"}`}>
-                      {delta >= 0 ? "+" : ""}{formatINR(delta)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={txMutation.isPending}
-                    onClick={() => txMutation.mutate({ endpoint: `/lifestyle/{charId}/estate/sell/${inv.id}` })}
-                    className="rounded-2xl bg-indigo-50 px-3.5 py-2 text-xs font-black text-indigo-600 transition active:scale-95 disabled:opacity-50"
-                  >
-                    Sell
-                  </button>
-                </div>
-              );
-            })}
-          </section>
-        )}
-
-        {section === "estate" && debts.length > 0 && (
-          <section className="space-y-2.5">
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-rose-600">Active Debts</h2>
-              <p className="text-[11px] font-semibold text-slate-400">Compounds annually on Age Up.</p>
-            </div>
-            {debts.map((debt) => (
-              <div
-                key={debt.id}
-                className="flex items-center justify-between gap-3 rounded-3xl border border-rose-100 bg-rose-50/50 px-4 py-3.5 shadow-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-black text-slate-800">{titleCase(debt.type)}</p>
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    {debt.interest_rate}%/yr · Principal {formatINR(debt.principal)}
-                  </p>
-                </div>
-                <p className="text-[14px] font-black text-rose-600">{formatINR(debt.remaining_balance)}</p>
-                <button
-                  type="button"
-                  disabled={txMutation.isPending || cash <= 0}
-                  onClick={() => txMutation.mutate({ endpoint: `/lifestyle/{charId}/estate/repay/${debt.id}` })}
-                  className="rounded-2xl bg-rose-500 px-3.5 py-2 text-xs font-black text-white transition active:scale-95 disabled:opacity-45"
-                >
-                  Repay
-                </button>
-              </div>
-            ))}
-          </section>
         )}
 
         {/* Catalog groups */}
@@ -346,9 +253,15 @@ export default function LifestyleShopLayout({
                             id={`${section}-emi-${item.id}`}
                             disabled={txMutation.isPending}
                             onClick={() => txMutation.mutate(actionForItem(group.kind, item, "emi"))}
-                            className="rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-black text-rose-600 transition active:scale-95 disabled:opacity-45"
+                            className={`rounded-2xl border px-3.5 py-2 text-xs font-black transition active:scale-95 disabled:opacity-45 ${
+                              group.kind === "property"
+                                ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                                : "border-rose-200 bg-rose-50 text-rose-600"
+                            }`}
                           >
-                            EMI ({formatINR(item.emi_down!)} down · {item.emi_rate}%) 📉
+                            {group.kind === "property"
+                              ? `Mortgage (${formatINR(item.emi_down!)} · ${item.emi_rate}%) 🏡`
+                              : `EMI (${formatINR(item.emi_down!)} down · ${item.emi_rate}%) 📉`}
                           </button>
                         )}
                         {item.available && (
@@ -371,6 +284,8 @@ export default function LifestyleShopLayout({
             </div>
           </section>
         ))}
+
+        {footer}
 
         <div className="pb-6" />
       </main>

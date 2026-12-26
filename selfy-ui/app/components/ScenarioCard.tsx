@@ -5,6 +5,7 @@ import { useCharacterStore } from "../store/useCharacterStore";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { apiClient } from "@/lib/apiClient";
+import { invalidateCharacterCaches, syncOutcomeToCache } from "@/lib/querySync";
 
 export default function ScenarioCard() {
   const {
@@ -17,13 +18,14 @@ export default function ScenarioCard() {
     npcId,
     blocking,
     clearPopup,
-    enqueueScenarios,
+    resolveWithScenarios,
   } = usePopupStore();
   const charId = useCharacterStore((s) => s.charId);
   const queryClient = useQueryClient();
   const cardRef = useRef<HTMLDivElement>(null);
   const [showHint, setShowHint] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const hasChoices = choices && choices.length > 0;
 
@@ -39,14 +41,22 @@ export default function ScenarioCard() {
   }, [message, blocking, hasChoices, clearPopup]);
 
   useEffect(() => {
+    setErrorMsg(null);
     if (!message || hasChoices) {
       setShowHint(false);
       return;
     }
     setShowHint(false);
-    const t = setTimeout(() => setShowHint(true), 10_000);
+    const t = setTimeout(() => setShowHint(true), 1_800);
     return () => clearTimeout(t);
   }, [message, hasChoices]);
+
+  // Move focus into the modal when opened
+  useEffect(() => {
+    if (message && cardRef.current) {
+      cardRef.current.focus();
+    }
+  }, [message]);
 
   if (!message) return null;
 
@@ -57,31 +67,53 @@ export default function ScenarioCard() {
       onChoice(slug);
       return;
     }
-    if (eventId && charId) {
+    if (eventId) {
+      const authMe = queryClient.getQueryData<{ active_character_id?: string | null }>(["authMe"]);
+      const activeCharId = charId || authMe?.active_character_id || "";
+      if (!activeCharId) {
+        if (blocking) {
+          setErrorMsg("Unable to find active character. Please refresh and try again.");
+        } else {
+          clearPopup();
+        }
+        return;
+      }
       setSubmitting(true);
+      setErrorMsg(null);
       try {
-        const res = await apiClient.post(`/life/${charId}/prompt-choice`, {
+        const res = await apiClient.post(`/life/${activeCharId}/prompt-choice`, {
           event_id: eventId,
           choice_id: slug,
           ...(npcId ? { npc_id: npcId } : {}),
         });
-        for (const key of [
-          ["character", charId],
-          ["events", charId],
-          ["npcs", charId],
-          ["npc", charId],
-          ["npc-actions", charId],
-          ["exam-rank", charId],
-          ["exam-actions", charId],
-          ["university-standing", charId],
-        ]) {
-          queryClient.invalidateQueries({ queryKey: key });
-        }
-        clearPopup();
+        syncOutcomeToCache(queryClient, activeCharId, res.data, true);
+        invalidateCharacterCaches(queryClient, activeCharId, [
+          ["npcs", activeCharId],
+          ["npc", activeCharId],
+          ["npc-actions", activeCharId],
+          ["exam-rank", activeCharId],
+          ["exam-actions", activeCharId],
+          ["university-standing", activeCharId],
+          ["university-actions", activeCharId],
+          ["intermediate-actions", activeCharId],
+          ["school-actions", activeCharId],
+          ["school-summary", activeCharId],
+          ["preschool-actions", activeCharId],
+          ["edu-stars", activeCharId],
+          ["self-skills", activeCharId],
+          ["lifestyle-actions", activeCharId],
+          ["lifestyle-catalog", activeCharId],
+          ["prison-actions", activeCharId],
+          ["office-status", activeCharId],
+          ["office-actions", activeCharId],
+          ["participate-actions", activeCharId],
+          ["participate-club", activeCharId],
+          ["participate-clubs", activeCharId],
+        ]);
         if (res.data?.scenarios?.length) {
-          enqueueScenarios(res.data.scenarios);
+          resolveWithScenarios(res.data.scenarios);
         } else if (res.data?.body) {
-          enqueueScenarios([
+          resolveWithScenarios([
             {
               title: res.data.title,
               text_base: res.data.body,
@@ -89,9 +121,16 @@ export default function ScenarioCard() {
               choices: [],
             },
           ]);
+        } else {
+          clearPopup();
         }
-      } catch {
-        clearPopup();
+      } catch (err: any) {
+        if (!blocking) {
+          clearPopup();
+        } else {
+          const detail = err?.response?.data?.detail || "Action failed — please try again.";
+          setErrorMsg(String(detail));
+        }
       } finally {
         setSubmitting(false);
       }
@@ -119,13 +158,21 @@ export default function ScenarioCard() {
 
       <div
         ref={cardRef}
-        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="scenario-card-title"
+        tabIndex={-1}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!hasChoices && !blocking) clearPopup();
+        }}
         className={[
-          "relative z-10 w-full max-w-sm overflow-hidden",
+          "relative z-10 w-full max-w-sm overflow-hidden outline-none",
           "rounded-4xl border border-white/60",
           "bg-white/90 backdrop-blur-2xl",
           "shadow-[0_32px_80px_-12px_rgba(0,0,0,0.25),0_0_0_1px_rgba(255,255,255,0.5)_inset]",
           "flex flex-col",
+          !hasChoices && !blocking ? "cursor-pointer" : "",
           "animate-in zoom-in-95 fade-in duration-200",
         ].join(" ")}
       >
@@ -146,13 +193,18 @@ export default function ScenarioCard() {
             </div>
           </div>
 
-          <h3 className="text-center text-[22px] font-black tracking-tight text-on-surface leading-tight mb-2">
+          <h3 id="scenario-card-title" className="text-center text-[22px] font-black tracking-tight text-on-surface leading-tight mb-2">
             {title}
           </h3>
 
           <p className="text-center text-[14px] leading-relaxed text-on-surface-variant font-medium px-1">
             {message}
           </p>
+          {errorMsg && (
+            <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-center text-xs font-bold text-rose-600 border border-rose-200">
+              {errorMsg}
+            </p>
+          )}
         </div>
 
         {hasChoices ? (
@@ -163,6 +215,7 @@ export default function ScenarioCard() {
             />
             {choices.map((choice) => (
               <button
+                type="button"
                 key={choice.slug}
                 id={`scenario-choice-${choice.slug}`}
                 disabled={submitting}

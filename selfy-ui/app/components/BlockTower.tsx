@@ -40,6 +40,9 @@ interface GS {
 
 export default function BlockTower({ onDone, isLoading = false }: BlockTowerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gs = useRef<GS>({
     blocks: [], heldId: null, px: 0, py: 0, phase: "playing",
     groundY: 0, trayY: 0, W: 0, H: 0, rafId: 0, flashAlpha: 0,
@@ -57,8 +60,12 @@ export default function BlockTower({ onDone, isLoading = false }: BlockTowerProp
     if (g.phase !== "playing") return;
     g.phase = "ending"; g.flashResult = result; g.flashAlpha = 0.6;
     g.hintText = result === "success" ? "🎉 Tower complete!" : "💥 It fell!";
-    setTimeout(() => { g.phase = "done"; onDone(result); }, 900);
-  }, [onDone]);
+    if (endTimerRef.current) clearTimeout(endTimerRef.current);
+    endTimerRef.current = setTimeout(() => {
+      g.phase = "done";
+      onDoneRef.current(result);
+    }, 900);
+  }, []);
 
   const tick = useCallback(() => {
     const g = gs.current;
@@ -166,7 +173,10 @@ export default function BlockTower({ onDone, isLoading = false }: BlockTowerProp
     gs.current = { ...gs.current, blocks, groundY, trayY, W, H, px: W / 2, py: H / 2 };
     const loop = () => { tick(); render(canvas); gs.current.rafId = requestAnimationFrame(loop); };
     gs.current.rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(gs.current.rafId);
+    return () => {
+      cancelAnimationFrame(gs.current.rafId);
+      if (endTimerRef.current) clearTimeout(endTimerRef.current);
+    };
   }, [tick, render]);
 
   const getPos = (e: React.PointerEvent<HTMLCanvasElement>) => {

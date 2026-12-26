@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useId } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -16,16 +16,21 @@ const COUNTRIES = [
 
 function FieldWrapper({
   label,
+  htmlFor,
   error,
   children,
 }: {
   label: string;
+  htmlFor?: string;
   error?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[11px] font-black uppercase tracking-widest text-on-surface-variant">
+      <label
+        htmlFor={htmlFor}
+        className="text-[11px] font-black uppercase tracking-widest text-on-surface-variant"
+      >
         {label}
       </label>
       {children}
@@ -36,11 +41,92 @@ function FieldWrapper({
   );
 }
 
+function SelectSheet({
+  title,
+  options,
+  value,
+  onSelect,
+  onClose,
+}: {
+  title: string;
+  options: { value: string; label: string }[];
+  value?: string;
+  onSelect: (val: string) => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-4 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="w-full max-w-md overflow-hidden rounded-3xl border border-white/60 bg-white/95 shadow-2xl backdrop-blur-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <h3 id={titleId} className="text-base font-black tracking-tight text-slate-900">
+            {title}
+          </h3>
+          <button
+            type="button"
+            aria-label={`Close ${title}`}
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 active:scale-95"
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div className="hide-scrollbar max-h-[60dvh] space-y-1.5 overflow-y-auto p-3">
+          {options.map((opt) => {
+            const active = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  onSelect(opt.value);
+                  onClose();
+                }}
+                className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-bold transition-all active:scale-[0.98] ${
+                  active
+                    ? "border border-primary/30 bg-primary/10 text-primary"
+                    : "border border-transparent bg-slate-50/80 text-slate-800 hover:bg-primary/5"
+                }`}
+              >
+                <span>{opt.label}</span>
+                {active && (
+                  <span className="material-symbols-outlined text-[18px] text-primary">
+                    check_circle
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function NewLifePage() {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [diceSpinning, setDiceSpinning] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [picker, setPicker] = useState<"country" | "state" | null>(null);
 
   const {
     register,
@@ -67,14 +153,10 @@ export default function NewLifePage() {
     enabled: !!selectedCountry,
   });
 
-  const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setValue("country", e.target.value, { shouldValidate: true });
-    setValue("state", "", { shouldValidate: false });
-  };
-
   const handleDiceRoll = async () => {
     if (diceSpinning) return;
     setDiceSpinning(true);
+    setSubmitError(null);
     try {
       const params = new URLSearchParams({
         country: selectedCountry,
@@ -86,6 +168,7 @@ export default function NewLifePage() {
       setValue("first_name", first_name, { shouldValidate: true });
       setValue("last_name",  last_name,  { shouldValidate: true });
     } catch {
+      setSubmitError("Couldn't generate a random name — try again or type one.");
     } finally {
       setDiceSpinning(false);
     }
@@ -118,7 +201,7 @@ export default function NewLifePage() {
   };
 
   const selectCls =
-    "w-full appearance-none rounded-2xl border border-outline-variant bg-white pl-4 pr-10 py-3 text-sm font-semibold text-on-surface shadow-sm outline-none ring-0 transition-all focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-40";
+    "flex w-full items-center justify-between rounded-2xl border border-outline-variant bg-white px-4 py-3 text-left text-sm font-semibold text-on-surface shadow-sm outline-none transition-all hover:border-primary/30 active:scale-[0.98] disabled:opacity-40";
 
   const canRoll = !!selectedCountry && !!selectedState;
 
@@ -159,48 +242,62 @@ export default function NewLifePage() {
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <FieldWrapper label="Country" error={errors.country?.message}>
-                <div className="relative">
-                  <select
-                    id="country"
-                    className={selectCls}
-                    {...register("country")}
-                    onChange={handleCountryChange}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>Select country</option>
-                    {COUNTRIES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="material-symbols-outlined pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-on-surface-variant/50">
+              <FieldWrapper label="Country" htmlFor="country" error={errors.country?.message}>
+                <input type="hidden" {...register("country")} />
+                <button
+                  id="country"
+                  type="button"
+                  onClick={() => setPicker("country")}
+                  className={selectCls}
+                >
+                  <span className={selectedCountry ? "text-on-surface" : "text-on-surface-variant/50"}>
+                    {COUNTRIES.find((c) => c.code === selectedCountry)?.label ?? "Select country"}
+                  </span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-on-surface-variant/50">
                     expand_more
                   </span>
-                </div>
+                </button>
               </FieldWrapper>
 
-              <FieldWrapper label="State" error={errors.state?.message}>
-                <div className="relative">
-                  <select
-                    id="state"
-                    className={selectCls}
-                    {...register("state")}
-                    disabled={!selectedCountry || states.length === 0}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>Select state</option>
-                    {states.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                  <span className="material-symbols-outlined pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[18px] text-on-surface-variant/50">
+              <FieldWrapper label="State" htmlFor="state" error={errors.state?.message}>
+                <input type="hidden" {...register("state")} />
+                <button
+                  id="state"
+                  type="button"
+                  disabled={!selectedCountry || states.length === 0}
+                  onClick={() => setPicker("state")}
+                  className={selectCls}
+                >
+                  <span className={selectedState ? "truncate text-on-surface" : "text-on-surface-variant/50"}>
+                    {selectedState || "Select state"}
+                  </span>
+                  <span className="material-symbols-outlined shrink-0 text-[18px] text-on-surface-variant/50">
                     expand_more
                   </span>
-                </div>
+                </button>
               </FieldWrapper>
             </div>
+            {picker === "country" && (
+              <SelectSheet
+                title="Select Country"
+                options={COUNTRIES.map((c) => ({ value: c.code, label: c.label }))}
+                value={selectedCountry}
+                onSelect={(val) => {
+                  setValue("country", val, { shouldValidate: true });
+                  setValue("state", "", { shouldValidate: false });
+                }}
+                onClose={() => setPicker(null)}
+              />
+            )}
+            {picker === "state" && (
+              <SelectSheet
+                title="Select State"
+                options={states.map((s) => ({ value: s, label: s }))}
+                value={selectedState}
+                onSelect={(val) => setValue("state", val, { shouldValidate: true })}
+                onClose={() => setPicker(null)}
+              />
+            )}
 
             <div className="border-t border-outline-variant/50" />
             <div className="flex items-center gap-3">
@@ -274,7 +371,7 @@ export default function NewLifePage() {
               </button>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <FieldWrapper label="First Name" error={errors.first_name?.message}>
+              <FieldWrapper label="First Name" htmlFor="first-name" error={errors.first_name?.message}>
                 <input
                   id="first-name"
                   type="text"
@@ -284,7 +381,7 @@ export default function NewLifePage() {
                 />
               </FieldWrapper>
 
-              <FieldWrapper label="Last Name" error={errors.last_name?.message}>
+              <FieldWrapper label="Last Name" htmlFor="last-name" error={errors.last_name?.message}>
                 <input
                   id="last-name"
                   type="text"

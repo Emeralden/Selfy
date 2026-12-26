@@ -1,12 +1,10 @@
 "use client";
 
+import { useEffect } from "react";
+
 // ── GameCanvas ────────────────────────────────────────────────────────────────
 // Universal popup shell for interactive games.
 // Same visual system as ScenarioCard / ChoicePicker — one strip, one card.
-// Usage:
-//   <GameCanvas title="Draw Something" emoji="🖍️" onClose={fn}>
-//     <DrawingCanvas onDone={fn} />
-//   </GameCanvas>
 
 interface GameCanvasProps {
   title: string;
@@ -16,6 +14,14 @@ interface GameCanvasProps {
 }
 
 export default function GameCanvas({ title, emoji, onClose, children }: GameCanvasProps) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-6"
@@ -27,6 +33,9 @@ export default function GameCanvas({ title, emoji, onClose, children }: GameCanv
 
       {/* Card — same shell as ScenarioCard */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
         className={[
           "relative z-10 w-full max-w-sm overflow-hidden",
@@ -47,6 +56,8 @@ export default function GameCanvas({ title, emoji, onClose, children }: GameCanv
             <h3 className="text-[17px] font-black tracking-tight text-on-surface">{title}</h3>
           </div>
           <button
+            type="button"
+            aria-label={`Close ${title}`}
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-400 hover:bg-slate-200 active:scale-90 transition-all"
           >

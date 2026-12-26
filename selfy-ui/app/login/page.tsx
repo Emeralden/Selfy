@@ -18,16 +18,21 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 function FieldWrapper({
   label,
+  htmlFor,
   error,
   children,
 }: {
   label: string;
+  htmlFor?: string;
   error?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[11px] font-black uppercase tracking-widest text-on-surface-variant">
+      <label
+        htmlFor={htmlFor}
+        className="text-[11px] font-black uppercase tracking-widest text-on-surface-variant"
+      >
         {label}
       </label>
       {children}
@@ -102,7 +107,7 @@ export default function LoginPage() {
             Credentials
           </span>
         </div>
-        <FieldWrapper label="Username" error={errors.username?.message}>
+        <FieldWrapper label="Username" htmlFor="username" error={errors.username?.message}>
           <input
             id="username"
             type="text"
@@ -112,7 +117,7 @@ export default function LoginPage() {
             {...register("username")}
           />
         </FieldWrapper>
-        <FieldWrapper label="Password" error={errors.password?.message}>
+        <FieldWrapper label="Password" htmlFor="password" error={errors.password?.message}>
           <div className="relative">
             <input
               id="password"
@@ -124,10 +129,11 @@ export default function LoginPage() {
             />
             <button
               type="button"
+              aria-label={showPass ? "Hide password" : "Show password"}
               onClick={() => setShowPass((v) => !v)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50 hover:text-on-surface-variant"
             >
-              <span className="material-symbols-outlined text-[20px]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
                 {showPass ? "visibility_off" : "visibility"}
               </span>
             </button>

@@ -40,6 +40,7 @@ interface PopupState {
 
   queue: QueuedScenario[];
   enqueueScenarios: (scenarios: QueuedScenario[]) => void;
+  resolveWithScenarios: (scenarios: QueuedScenario[]) => void;
   clearPopup: () => void;
 }
 
@@ -110,6 +111,19 @@ export const usePopupStore = create<PopupState>((set, get) => ({
         set((state) => ({ queue: [...state.queue, ...filtered] }));
       }
     }
+  },
+
+  resolveWithScenarios: (scenarios) => {
+    const valid = (scenarios || []).filter((s) => Boolean(s?.text_base || s?.text || s?.title));
+    if (valid.length === 0) {
+      get().clearPopup();
+      return;
+    }
+    const [first, ...rest] = valid;
+    set((state) => ({
+      ..._toActive(first),
+      queue: [...rest, ...state.queue],
+    }));
   },
 
   clearPopup: () => {
