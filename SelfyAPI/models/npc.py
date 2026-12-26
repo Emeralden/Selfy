@@ -13,6 +13,7 @@ class NPCRole(str, Enum):
     MOTHER = "Mother"
     SIBLING = "Sibling"
     CHILD = "Child"
+    GRANDCHILD = "Grandchild"
     CLASSMATE = "Classmate"
     TEACHER = "Teacher"
     COUSIN = "Rival_Cousin"
@@ -23,6 +24,15 @@ class NPCRole(str, Enum):
     GIRLFRIEND = "Girlfriend"
     SPOUSE = "Spouse"
     EX = "Ex"
+    MOTHER_IN_LAW = "Mother_In_Law"
+    BOSS = "Boss"
+    COWORKER = "Coworker"
+    NIECE_NEPHEW = "Niece_Nephew"
+    CELLMATE = "Cellmate"
+    RIVAL_INMATE = "Rival_Inmate"
+    PRISON_GUARD = "Prison_Guard"
+    GHOST = "Ghost"
+    ENEMY = "Enemy"
 
 
 class NPC(SQLModel, table=True):
@@ -50,7 +60,7 @@ class NPC(SQLModel, table=True):
 
     is_significant: bool = Field(default=False)
 
-    tags: List[str] = Field(default=[], sa_column=Column(JSON))
+    tags: List[str] = Field(default_factory=list, sa_column=Column(JSON))
 
     avatar_url: str | None = Field(default=None)
 

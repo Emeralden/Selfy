@@ -25,6 +25,7 @@ class DebtType(str, Enum):
     CREDIT_CARD = "credit_card"
     FAMILY_LOAN = "family_loan"
     PERSONAL_LOAN = "personal_loan"
+    HOME_LOAN = "home_loan"
 
 class Investment(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)

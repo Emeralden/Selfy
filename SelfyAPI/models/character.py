@@ -3,6 +3,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, List
 
 import sqlalchemy as sa
+from selfy_engine import STAT_FIELDS
 from sqlmodel import JSON, Column, Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ class Stage(str, Enum):
     UNIVERSITY = "University"
     ADULT = "Adult"
     ELDER = "Elder"
+    PRISON = "Prison"
 
 class CharacterCreate(SQLModel):
     user_id: uuid.UUID | None = None
@@ -43,13 +45,7 @@ class CharacterCreate(SQLModel):
     state: str
     gender: Gender
 
-# All int stats that must stay within [0, 100]
-STAT_FIELDS = {
-    "body", "mind", "joy", "appeal", "savvy",
-    "fertility", "immunity",
-    "discipline", "sociability", "karma",
-    "grades",
-}
+# All int stats that must stay within [0, 100] (canonical definition lives in selfy_engine)
 
 class Character(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -124,7 +120,7 @@ class Character(SQLModel, table=True):
 
     avatar_url: str | None = Field(default=None)
 
-    tags: List[str] = Field(default=[], sa_column=Column(JSON))
+    tags: List[str] = Field(default_factory=list, sa_column=Column(JSON))
     game_state: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
 
     class Config:
@@ -134,7 +130,3 @@ class Character(SQLModel, table=True):
         if name in STAT_FIELDS and isinstance(value, int):
             value = max(0, min(100, value))
         super().__setattr__(name, value)
-
-class ActionRequest(SQLModel):
-    action: str
-    npc_id: uuid.UUID
