@@ -13,7 +13,9 @@ from SelfyAPI.models.npc import NPC
 from SelfyAPI.services.engine_bridge import (
     apply_outcome,
     build_context,
-    check_and_record_rate_limit,
+    is_precondition_rejection,
+    is_within_rate_limit,
+    record_rate_limit,
 )
 
 router = APIRouter(prefix="/npc")
@@ -32,7 +34,7 @@ def _get_npc_or_404(session, char_id: uuid.UUID, npc_id: uuid.UUID) -> NPC:
 
 
 @router.get("/{char_id}/{npc_id}/actions")
-async def get_actions(npc_id: uuid.UUID, char: OwnedCharDep, session: SessionDep):
+def get_actions(npc_id: uuid.UUID, char: OwnedCharDep, session: SessionDep):
     npc = _get_npc_or_404(session, char.id, npc_id)
     if not npc.alive:
         return []
@@ -60,13 +62,20 @@ async def interact(
             detail=f"Action '{body.action_name}' not available for NPC role '{npc.role.value}'.",
         )
 
-    stats_apply = check_and_record_rate_limit(
-        char, f"npc:{npc.id}:{body.action_name}", int(meta.get("yearly_limit", 99))
-    )
+    rate_key = f"npc:{npc.id}:{body.action_name}"
+    limit = int(meta.get("yearly_limit", 99))
+    if not is_within_rate_limit(char, rate_key, limit):
+        raise HTTPException(
+            status_code=429,
+            detail="Yearly limit reached for this interaction — try again next year!",
+        )
+
     outcome = selfy_engine.resolve_npc_action(
         body.action_name,
         ctx,
         outcome_choice=body.outcome,
-        apply_effects=stats_apply,
+        apply_effects=True,
     )
-    return await apply_outcome(outcome, char, session, bg_tasks, npc=npc if stats_apply else None)
+    if not outcome.error and not is_precondition_rejection(outcome):
+        record_rate_limit(char, rate_key)
+    return await apply_outcome(outcome, char, session, bg_tasks, npc=npc)

@@ -4,7 +4,7 @@ from fastapi import BackgroundTasks
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
+from SelfyAPI.dependencies import FreeOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.routers.actions import make_action_router
 from SelfyAPI.services.engine_bridge import apply_outcome, build_context
 
@@ -16,14 +16,14 @@ class JobApplyBody(BaseModel):
 
 
 @router.get("/{char_id}/status")
-async def office_status(char: OwnedCharDep, session: SessionDep):
+def office_status(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_career_status(build_context(char, session))
 
 
 @router.post("/{char_id}/apply")
 async def apply_job(
     body: JobApplyBody,
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
@@ -33,7 +33,7 @@ async def apply_job(
 
 @router.post("/{char_id}/resign")
 async def resign_job(
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):

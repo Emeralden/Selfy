@@ -11,7 +11,7 @@ router = make_action_router("exam-prep", "exam")
 
 
 @router.get("/{char_id}/rank")
-async def get_rank(char: OwnedCharDep, session: SessionDep):
+def get_rank(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_exam_rank(build_context(char, session))
 
 

@@ -4,7 +4,7 @@ from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
+from SelfyAPI.dependencies import FreeOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.services.engine_bridge import apply_outcome, build_context
 
 router = APIRouter(prefix="/self")
@@ -16,14 +16,14 @@ class SkillActionBody(BaseModel):
 
 
 @router.get("/{char_id}/skills")
-async def get_skills(char: OwnedCharDep, session: SessionDep):
+def get_skills(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_skills_catalog(build_context(char, session))
 
 
 @router.post("/{char_id}/skills/enroll")
 async def enroll_skill(
     body: SkillActionBody,
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
@@ -34,7 +34,7 @@ async def enroll_skill(
 @router.post("/{char_id}/skills/effort")
 async def skill_effort(
     body: SkillActionBody,
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
@@ -45,7 +45,7 @@ async def skill_effort(
 @router.post("/{char_id}/skills/drop")
 async def drop_skill(
     body: SkillActionBody,
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):

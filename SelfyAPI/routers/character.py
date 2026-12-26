@@ -10,17 +10,14 @@ from pydantic import BaseModel
 from sqlmodel import col, select
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep, UserDep
+from SelfyAPI.dependencies import FreeOwnedCharDep, OwnedCharDep, SessionDep, UserDep
 from SelfyAPI.models.character import Character
 from SelfyAPI.models.event import LifeEvent
 from SelfyAPI.models.npc import NPC
 from SelfyAPI.schemas.character import CharacterRead
 from SelfyAPI.schemas.event import LifeEventRead
-from SelfyAPI.services.engine_bridge import (
-    apply_outcome,
-    build_context,
-    check_and_record_rate_limit,
-)
+from SelfyAPI.routers.actions import execute_rate_limited_action
+from SelfyAPI.services.engine_bridge import build_context
 from SelfyAPI.services.social import (
     assign_batch_avatars,
     collect_cohort_exclusions,
@@ -56,7 +53,7 @@ async def shelve_character(session: SessionDep, user: UserDep):
 
 
 @router.get("/saved", response_model=List[Character])
-async def get_saved_characters(session: SessionDep, user: UserDep):
+def get_saved_characters(session: SessionDep, user: UserDep):
     query = select(Character).where(
         Character.user_id == user.id,
         Character.alive == True,
@@ -66,7 +63,7 @@ async def get_saved_characters(session: SessionDep, user: UserDep):
 
 
 @router.get("/cemetery", response_model=List[Character])
-async def get_cemetery_characters(session: SessionDep, user: UserDep):
+def get_cemetery_characters(session: SessionDep, user: UserDep):
     query = select(Character).where(
         Character.user_id == user.id,
         Character.alive == False,
@@ -110,18 +107,31 @@ async def delete_character(char: OwnedCharDep, session: SessionDep, user: UserDe
 # ── Character reads (ownership-enforced) ──────────────────────────────────────
 
 @router.get("/{char_id}", response_model=CharacterRead)
-async def get_char(char: OwnedCharDep):
+def get_char(char: OwnedCharDep):
     _ = (char.investments, char.assets, char.debts)
     return char
 
 
 @router.get("/{char_id}/net-worth")
-async def get_character_net_worth(char: OwnedCharDep):
+def get_character_net_worth(char: OwnedCharDep):
     return {"net_worth": get_net_worth(char)}
 
 
+@router.get("/{char_id}/tombstone")
+def get_character_tombstone(char: OwnedCharDep, session: SessionDep):
+    gs = char.game_state or {}
+    badge = (gs.get("flags") or {}).get("tombstone_badge")
+    if not badge:
+        badge = selfy_engine.evaluate_tombstone_badge(build_context(char, session))
+    return {
+        "generation": int(gs.get("generation", 1)),
+        "badge": badge,
+        "net_worth": get_net_worth(char),
+    }
+
+
 @router.get("/{char_id}/events", response_model=List[LifeEventRead])
-async def get_events(char: OwnedCharDep, session: SessionDep):
+def get_events(char: OwnedCharDep, session: SessionDep):
     query = (
         select(LifeEvent)
         .where(LifeEvent.char_id == char.id)
@@ -131,25 +141,17 @@ async def get_events(char: OwnedCharDep, session: SessionDep):
 
 
 @router.get("/{char_id}/npcs", response_model=List[NPC])
-async def get_npcs(char: OwnedCharDep, session: SessionDep):
+def get_npcs(char: OwnedCharDep, session: SessionDep):
     query = (
         select(NPC)
         .where(NPC.char_id == char.id)
         .order_by(col(NPC.first_name), col(NPC.last_name), col(NPC.id))
     )
-    family = session.exec(query).all()
-    missing = [n for n in family if not n.avatar_url]
-    if missing:
-        _, _, exclude_combos = collect_cohort_exclusions(char, session)
-        new_combos = assign_batch_avatars(char, missing, exclude_combos, session)
-        record_used_identities(char, avatars=new_combos)
-        session.add(char)
-        session.commit()
-    return family
+    return session.exec(query).all()
 
 
 @router.get("/{char_id}/npcs/{npc_id}", response_model=NPC)
-async def get_npc(npc_id: uuid.UUID, char: OwnedCharDep, session: SessionDep):
+def get_npc(npc_id: uuid.UUID, char: OwnedCharDep, session: SessionDep):
     npc = session.exec(select(NPC).where(NPC.char_id == char.id, NPC.id == npc_id)).first()
     if not npc:
         raise HTTPException(status_code=404, detail="NPC not found.")
@@ -165,21 +167,21 @@ async def _run_social_hub_action(
     session,
     bg_tasks: BackgroundTasks,
 ):
-    ctx = build_context(char, session)
-    available = selfy_engine.list_phase_actions("social_hub", ctx)
-    meta = next((a for a in available if a["id"] == action_id), None)
-    if not meta:
-        raise HTTPException(status_code=400, detail="Action not available right now.")
-    if not check_and_record_rate_limit(char, f"social_hub:{action_id}", int(meta["yearly_limit"])):
-        raise HTTPException(status_code=429, detail=rate_msg)
-
-    outcome = selfy_engine.resolve_phase_action("social_hub", action_id, ctx)
-    return await apply_outcome(outcome, char, session, bg_tasks)
+    return await execute_rate_limited_action(
+        "social_hub",
+        action_id,
+        char,
+        session,
+        bg_tasks,
+        not_available_status=400,
+        not_available_detail="Action not available right now.",
+        rate_msg=rate_msg,
+    )
 
 
 @router.post("/{char_id}/npcs/meet")
 async def meet_someone_new(
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
@@ -192,7 +194,7 @@ async def meet_someone_new(
 
 @router.post("/{char_id}/npcs/rishta")
 async def arranged_rishta(
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):

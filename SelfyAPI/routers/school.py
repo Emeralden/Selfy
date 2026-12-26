@@ -11,7 +11,7 @@ router = make_action_router("school", "school")
 
 
 @router.get("/{char_id}/summary")
-async def school_summary(char: OwnedCharDep, session: SessionDep):
+def school_summary(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_school_summary(build_context(char, session))
 
 

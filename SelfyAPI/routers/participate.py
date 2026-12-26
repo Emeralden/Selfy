@@ -3,7 +3,7 @@
 from fastapi import BackgroundTasks
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
+from SelfyAPI.dependencies import FreeOwnedCharDep, OwnedCharDep, SessionDep
 from SelfyAPI.routers.actions import make_action_router
 from SelfyAPI.services.engine_bridge import apply_outcome, build_context
 
@@ -11,19 +11,19 @@ router = make_action_router("participate", "participate")
 
 
 @router.get("/{char_id}/clubs")
-async def list_clubs(char: OwnedCharDep, session: SessionDep):
+def list_clubs(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.list_clubs(build_context(char, session))
 
 
 @router.get("/{char_id}/club")
-async def get_club(char: OwnedCharDep, session: SessionDep):
+def get_club(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_active_club(build_context(char, session))
 
 
 @router.post("/{char_id}/club/join")
 async def join_club(
     club: str,
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
@@ -33,7 +33,7 @@ async def join_club(
 
 @router.delete("/{char_id}/club/leave")
 async def leave_club(
-    char: AliveOwnedCharDep,
+    char: FreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):

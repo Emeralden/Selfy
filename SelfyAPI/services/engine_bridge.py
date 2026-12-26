@@ -2,7 +2,7 @@
 
 Responsibilities:
   1. build_context(char, session, npc?) -> WorldContext
-  2. check_and_record_rate_limit(char, key, limit) -> bool (backed by char.game_state.yearly_counts)
+  2. is_within_rate_limit / record_rate_limit (backed by char.game_state.yearly_counts)
   3. apply_outcome(outcome, char, session, bg_tasks) -> response dict
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException
@@ -21,9 +22,12 @@ from selfy_engine import (
     EngineOutcome,
     InvestmentContext,
     NpcContext,
+    STAT_FIELDS,
     SkillContext,
     WorldContext,
 )
+
+logger = logging.getLogger(__name__)
 
 from SelfyAPI.constants import CURRENT_COHORT_TAG
 from SelfyAPI.models.character import Character, Gender, MaritalStatus, Stage
@@ -32,8 +36,9 @@ from SelfyAPI.models.finances import Asset, AssetType, Debt, DebtType, Investmen
 from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.models.skill import CharacterSkill
 from SelfyAPI.models.user import User
+from SelfyAPI.schemas.character import AssetRead, CharacterRead, DebtRead, InvestmentRead
 from SelfyAPI.services.director import embed_and_save, generate_eulogy
-from SelfyAPI.services.llm import generate_flavor, get_cached_flavor
+from SelfyAPI.services.llm import generate_flavor, resolve_flavor
 from SelfyAPI.services.social import purge_npcs, spawn_npcs_from_op
 
 
@@ -69,13 +74,81 @@ def _npc_to_ctx(npc: NPC) -> NpcContext:
     )
 
 
-def build_context(char: Character, session, npc: NPC | None = None) -> WorldContext:
-    """Build a complete WorldContext snapshot from DB models in one clean pass."""
+def _load_world_entities(char: Character, session) -> dict[str, Any]:
+    """Load related ORM entities once per request session and cache on session.info."""
+    cache_key = f"world:{char.id}"
+    cached = session.info.get(cache_key)
+    if cached is not None:
+        return cached
+
     npcs = session.exec(select(NPC).where(NPC.char_id == char.id)).all()
     investments = session.exec(select(Investment).where(Investment.character_id == char.id)).all()
     assets = session.exec(select(Asset).where(Asset.character_id == char.id)).all()
     debts = session.exec(select(Debt).where(Debt.character_id == char.id)).all()
     skills = session.exec(select(CharacterSkill).where(CharacterSkill.character_id == char.id)).all()
+
+    bundle = {
+        "npcs": npcs,
+        "investments": investments,
+        "assets": assets,
+        "debts": debts,
+        "skills": skills,
+    }
+    session.info[cache_key] = bundle
+    return bundle
+
+
+def _serialize_character_read(
+    char: Character,
+    investments: list[Investment],
+    assets: list[Asset],
+    debts: list[Debt],
+) -> dict[str, Any]:
+    """Build CharacterRead JSON dict from already-loaded ORM lists (zero lazy-load SQL)."""
+    return CharacterRead(
+        id=char.id,
+        user_id=char.user_id,
+        first_name=char.first_name,
+        last_name=char.last_name,
+        gender=char.gender,
+        country=char.country,
+        state=char.state,
+        age=char.age,
+        stage=char.stage,
+        alive=char.alive,
+        cash=char.cash,
+        body=char.body,
+        mind=char.mind,
+        joy=char.joy,
+        appeal=char.appeal,
+        savvy=char.savvy,
+        marital_status=char.marital_status,
+        fertility=char.fertility,
+        immunity=char.immunity,
+        discipline=char.discipline,
+        sociability=char.sociability,
+        karma=char.karma,
+        grades=char.grades,
+        university_tier=char.university_tier,
+        job_title=char.job_title,
+        salary=char.salary,
+        avatar_url=char.avatar_url,
+        tags=list(char.tags or []),
+        game_state=dict(char.game_state or {}),
+        investments=[InvestmentRead.model_validate(i) for i in investments],
+        assets=[AssetRead.model_validate(a) for a in assets],
+        debts=[DebtRead.model_validate(d) for d in debts],
+    ).model_dump(mode="json")
+
+
+def build_context(char: Character, session, npc: NPC | None = None) -> WorldContext:
+    """Build a complete WorldContext snapshot from DB models in one clean pass."""
+    bundle = _load_world_entities(char, session)
+    npcs = bundle["npcs"]
+    investments = bundle["investments"]
+    assets = bundle["assets"]
+    debts = bundle["debts"]
+    skills = bundle["skills"]
 
     gs = _ensure_game_state(char)
     # Back-compat migration: mirror any legacy Club_* / Drop_Year / Result_Pending / Expelled tags cleanly
@@ -152,18 +225,33 @@ def build_context(char: Character, session, npc: NPC | None = None) -> WorldCont
     )
 
 
-def check_and_record_rate_limit(char: Character, rate_key: str, limit: int) -> bool:
-    """Check and increment per-year action count inside char.game_state (auto-resets on Age-Up)."""
+def is_within_rate_limit(char: Character, rate_key: str, limit: int) -> bool:
+    """Return True if action has remaining uses this year."""
     if limit <= 0:
         return True
     gs = _ensure_game_state(char)
+    return int(gs["yearly_counts"].get(rate_key, 0)) < limit
+
+
+def record_rate_limit(char: Character, rate_key: str) -> None:
+    """Increment per-year action count inside char.game_state."""
+    gs = _ensure_game_state(char)
     counts = gs["yearly_counts"]
-    used = int(counts.get(rate_key, 0))
-    if used >= limit:
-        return False
-    counts[rate_key] = used + 1
+    counts[rate_key] = int(counts.get(rate_key, 0)) + 1
     char.game_state = gs
-    return True
+
+
+def is_precondition_rejection(outcome: EngineOutcome) -> bool:
+    """True when an action returned only a broke/ineligible/already-done popup with zero state mutations."""
+    if outcome.ops:
+        return False
+    if not outcome.popups:
+        return False
+    return all(
+        p.icon in ("error", "block", "info")
+        or p.id.endswith(("_broke", "_ineligible", "_already", "_no_parents"))
+        for p in outcome.popups
+    )
 
 
 def _enrich_text(
@@ -174,12 +262,7 @@ def _enrich_text(
         return text
     text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
     event_id = f"{key_prefix}:{text_hash}"
-    cache_key = f"event:{event_id}:{tone}:v1.0"
-    cached = get_cached_flavor(cache_key, session)
-    if cached:
-        return cached
-    bg_tasks.add_task(generate_flavor, event_id, "1.0", text, tone)
-    return text
+    return resolve_flavor(event_id, text, tone, session, bg_tasks, generator=generate_flavor)
 
 
 async def apply_outcome(
@@ -198,26 +281,16 @@ async def apply_outcome(
     gs = _ensure_game_state(char)
     tags = list(char.tags or [])
 
-    # Pre-index related entities for fast mutation
-    npcs_by_id: dict[str, NPC] = {
-        str(n.id): n for n in session.exec(select(NPC).where(NPC.char_id == char.id)).all()
-    }
+    # Reuse entities loaded by build_context() in this same request (0 extra SELECTs!)
+    bundle = _load_world_entities(char, session)
+    npcs_by_id: dict[str, NPC] = {str(n.id): n for n in bundle["npcs"]}
     if npc is not None:
         npcs_by_id[str(npc.id)] = npc
 
-    inv_by_id = {
-        str(i.id): i for i in session.exec(select(Investment).where(Investment.character_id == char.id)).all()
-    }
-    asset_by_id = {
-        str(a.id): a for a in session.exec(select(Asset).where(Asset.character_id == char.id)).all()
-    }
-    debt_by_id = {
-        str(d.id): d for d in session.exec(select(Debt).where(Debt.character_id == char.id)).all()
-    }
-    skills_by_key = {
-        (s.category_id, s.option_id): s
-        for s in session.exec(select(CharacterSkill).where(CharacterSkill.character_id == char.id)).all()
-    }
+    inv_by_id = {str(i.id): i for i in bundle["investments"]}
+    asset_by_id = {str(a.id): a for a in bundle["assets"]}
+    debt_by_id = {str(d.id): d for d in bundle["debts"]}
+    skills_by_key = {(s.category_id, s.option_id): s for s in bundle["skills"]}
 
     npc_deleted = False
     unfriended = False
@@ -229,7 +302,7 @@ async def apply_outcome(
         if op.op == "stat":
             for stat, delta in op.deltas.items():
                 if hasattr(char, stat):
-                    setattr(char, stat, getattr(char, stat) + int(delta))
+                    setattr(char, stat, max(0, min(100, int(getattr(char, stat)) + int(delta))))
 
         elif op.op == "cash":
             char.cash += int(op.delta)
@@ -241,14 +314,16 @@ async def apply_outcome(
                 elif field == "marital_status" and val is not None:
                     char.marital_status = MaritalStatus(val)
                 elif hasattr(char, field):
+                    if field in STAT_FIELDS and isinstance(val, (int, float)):
+                        val = max(0, min(100, int(round(val))))
                     setattr(char, field, val)
 
         elif op.op == "tag":
+            if op.remove:
+                tags = [t for t in tags if t not in op.remove]
             for t in op.add:
                 if t not in tags:
                     tags.append(t)
-            if op.remove:
-                tags = [t for t in tags if t not in op.remove]
 
         elif op.op == "counter":
             bucket = gs["yearly_counters"] if op.scope == "year" else gs["counters"]
@@ -314,13 +389,16 @@ async def apply_outcome(
                 if op.role_change:
                     if target.role == NPCRole.CLASSMATE and CURRENT_COHORT_TAG not in (target.tags or []):
                         target.tags = list(target.tags or []) + [CURRENT_COHORT_TAG]
-                    target.role = NPCRole(op.role_change)
+                    try:
+                        target.role = NPCRole(op.role_change)
+                    except ValueError:
+                        logger.warning("Unknown role_change '%s' ignored for NPC %s", op.role_change, target.id)
                 if op.mark_significant:
                     target.is_significant = True
                 session.add(target)
 
         elif op.op == "spawn_npc":
-            created = spawn_npcs_from_op(char, session, op, gs=gs)
+            created = spawn_npcs_from_op(char, session, op, gs=gs, source_npc=npc)
             for new_npc in created:
                 npcs_by_id[str(new_npc.id)] = new_npc
                 if op.memory_template:
@@ -350,33 +428,51 @@ async def apply_outcome(
 
         elif op.op == "purge_npcs":
             purge_npcs(char, session, roles=op.roles, only_non_significant=op.only_non_significant, commit=False)
+            purge_role_set = set(op.roles)
+            for nid in list(npcs_by_id.keys()):
+                cand = npcs_by_id[nid]
+                if cand.role.value in purge_role_set and (not op.only_non_significant or not cand.is_significant):
+                    npcs_by_id.pop(nid, None)
+                    if npc is not None and cand.id == npc.id:
+                        npc_deleted = True
 
         elif op.op == "finance":
             p = op.payload
             if op.kind == "add_asset":
-                session.add(Asset(
+                new_asset = Asset(
                     character_id=char.id,
                     type=AssetType(p["type"]),
                     name=p["name"],
                     current_value=int(p["current_value"]),
-                ))
+                )
+                session.add(new_asset)
+                asset_by_id[str(new_asset.id)] = new_asset
             elif op.kind == "add_investment":
-                session.add(Investment(
+                new_inv = Investment(
                     character_id=char.id,
                     type=InvestmentType(p["type"]),
                     name=p["name"],
                     purchase_price=int(p["purchase_price"]),
                     current_value=int(p["current_value"]),
                     purchased_at_age=int(p["purchased_at_age"]),
-                ))
+                )
+                session.add(new_inv)
+                inv_by_id[str(new_inv.id)] = new_inv
             elif op.kind == "add_debt":
-                session.add(Debt(
+                raw_debt_type = str(p["type"])
+                try:
+                    debt_type_enum = DebtType(raw_debt_type.lower())
+                except ValueError:
+                    debt_type_enum = DebtType[raw_debt_type.upper()]
+                new_debt = Debt(
                     character_id=char.id,
-                    type=DebtType(p["type"]),
+                    type=debt_type_enum,
                     principal=int(p["principal"]),
                     remaining_balance=int(p["remaining_balance"]),
                     interest_rate=float(p["interest_rate"]),
-                ))
+                )
+                session.add(new_debt)
+                debt_by_id[str(new_debt.id)] = new_debt
             elif op.kind == "update_investment":
                 if inv := inv_by_id.get(p["id"]):
                     inv.current_value = int(p["current_value"])
@@ -388,6 +484,12 @@ async def apply_outcome(
                 if asset := asset_by_id.get(p["id"]):
                     asset.current_value = int(p["current_value"])
                     session.add(asset)
+            elif op.kind == "delete_asset":
+                if asset := asset_by_id.pop(p["id"], None):
+                    session.delete(asset)
+                rented = list(gs["flags"].get("rented_assets") or [])
+                if p["id"] in rented:
+                    gs["flags"]["rented_assets"] = [rid for rid in rented if rid != p["id"]]
             elif op.kind == "update_debt":
                 if debt := debt_by_id.get(p["id"]):
                     debt.remaining_balance = int(p["remaining_balance"])
@@ -450,6 +552,7 @@ async def apply_outcome(
                 char.id, f"{char.first_name} {char.last_name}".strip(), char.age, session
             )
             if eulogy:
+                gs["flags"]["eulogy"] = eulogy
                 spawned_memories.append(eulogy)
         except Exception:
             pass
@@ -494,10 +597,19 @@ async def apply_outcome(
             session.add(evt)
             new_events_models.append(evt)
 
+    # Keep request-level session cache in sync for any follow-up calls on the same session
+    session.info[f"world:{char.id}"] = {
+        "npcs": list(npcs_by_id.values()),
+        "investments": list(inv_by_id.values()),
+        "assets": list(asset_by_id.values()),
+        "debts": list(debt_by_id.values()),
+        "skills": list(skills_by_key.values()),
+    }
+
     if commit:
         session.commit()
         for evt in new_events_models:
-            session.refresh(evt)
+            # UUID primary keys are generated client-side; no session.refresh() round-trip needed.
             bg_tasks.add_task(embed_and_save, evt.id)
 
     primary = scenarios_out[0] if scenarios_out else {"title": "", "text_base": "", "icon": "auto_awesome"}
@@ -508,6 +620,12 @@ async def apply_outcome(
         "body": primary["text_base"],
         "icon": primary.get("icon", "auto_awesome"),
         "success": outcome.success,
+        "character": _serialize_character_read(
+            char,
+            list(inv_by_id.values()),
+            list(asset_by_id.values()),
+            list(debt_by_id.values()),
+        ),
         "scenarios": scenarios_out,
         "follow_up_scenarios": follow_ups,
         "new_events": [{"id": str(e.id), "age": e.age, "text": e.text} for e in new_events_models],

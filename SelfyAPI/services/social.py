@@ -150,7 +150,14 @@ def assign_batch_avatars(
     return new_combos
 
 
-def spawn_npcs_from_op(char: Character, session, op, *, gs: dict[str, Any] | None = None) -> list[NPC]:
+def spawn_npcs_from_op(
+    char: Character,
+    session,
+    op,
+    *,
+    gs: dict[str, Any] | None = None,
+    source_npc: NPC | None = None,
+) -> list[NPC]:
     """Execute any SpawnNpcOp template (school_cohort, extended, sibling, child, adult_friend, rishta)."""
     cfg = selfy_engine.get_raw_rules("npc_spawn.yaml")
     template = op.template
@@ -160,17 +167,14 @@ def spawn_npcs_from_op(char: Character, session, op, *, gs: dict[str, Any] | Non
     if template == "extended":
         return spawn_extended(char, session, cfg=cfg, gs=gs, commit=False)
 
-    # Single-NPC templates: sibling, child, adult_friend, rishta, generic
-    gender = op.gender or random.choice(["Male", "Female"])
+    # Single/multi NPC templates: sibling, child, adult_friend, rishta, generic (supports count > 1)
+    spawn_count = max(1, int(op.count or 1))
+    genders = [op.gender or random.choice(["Male", "Female"]) for _ in range(spawn_count)]
     exclude_full, exclude_first, exclude_combos = collect_cohort_exclusions(char, session, gs=gs)
     names = selfy_engine.generate_names_batch(
-        [gender], char.country, char.state,
+        genders, char.country, char.state,
         exclude_full=exclude_full, exclude_first=exclude_first,
     )
-    first_name, last_name = names[0]
-    if op.same_surname or template in ("sibling", "child"):
-        last_name = char.last_name
-
     default_role = {"sibling": "Sibling", "child": "Child", "adult_friend": "Friend"}.get(template, "Friend")
     role_val = op.role or default_role
     stats = dict(op.initial_stats or {})
@@ -180,20 +184,26 @@ def spawn_npcs_from_op(char: Character, session, op, *, gs: dict[str, Any] | Non
         elif template == "child":
             stats = dict(cfg.get("child_birth", {}).get("initial_stats", {}))
 
-    npc = NPC(
-        first_name=first_name,
-        last_name=last_name,
-        age=0 if op.age is None else int(op.age),
-        gender=Gender(gender),
-        role=NPCRole(role_val),
-        char_id=char.id,
-        is_significant=op.is_significant,
-        tags=list(op.tags or []),
-        **stats,
-    )
-    new_combos = assign_batch_avatars(char, [npc], exclude_combos, session)
-    record_used_identities(char, names=[f"{first_name} {last_name}"], avatars=new_combos, gs=gs)
-    return [npc]
+    created: list[NPC] = []
+    for (first_name, last_name), gender in zip(names, genders):
+        if op.same_surname or template in ("sibling", "child"):
+            last_name = char.last_name
+        elif role_val == "Mother_In_Law" and source_npc is not None and source_npc.last_name:
+            last_name = source_npc.last_name
+        created.append(NPC(
+            first_name=first_name,
+            last_name=last_name,
+            age=0 if op.age is None else int(op.age),
+            gender=Gender(gender),
+            role=NPCRole(role_val),
+            char_id=char.id,
+            is_significant=op.is_significant,
+            tags=list(op.tags or []),
+            **stats,
+        ))
+    new_combos = assign_batch_avatars(char, created, exclude_combos, session)
+    record_used_identities(char, names=[f"{n.first_name} {n.last_name}" for n in created], avatars=new_combos, gs=gs)
+    return created
 
 
 def spawn_extended(
@@ -251,9 +261,34 @@ def spawn_school_cohort(
     teacher_cfg = cfg.get("teacher", {"min_age": 25, "max_age": 50})
     spread = cfg.get("school_cohort", {}).get("kid_age_spread", 1)
 
-    genders = [random.choice(["Male", "Female"]) for _ in range(num_kids + 1)]
+    stage_val = char.stage.value if hasattr(char.stage, "value") else str(char.stage)
+    char_tags = set(char.tags or [])
+    # Note: during stage transitions `char.stage` may already be updated OR still previous;
+    # infer Exam-Prep/University cleanly from both stage and age.
+    if stage_val == "Exam-Prep" or (char.age in (16, 17) and stage_val != "University"):
+        ep_cfg = cfg.get("exam_prep_faculty") or {}
+        if "Stream_NEET" in char_tags:
+            teacher_specs = list(ep_cfg.get("neet") or [])
+        else:
+            teacher_specs = list(ep_cfg.get("jee") or [])
+    elif stage_val == "University" or char.age >= 18:
+        uni_cfg = cfg.get("university_faculty") or {}
+        if "Stream_NEET" in char_tags:
+            teacher_specs = list(uni_cfg.get("medical") or [])
+        elif "Stream_Arts" in char_tags:
+            teacher_specs = list(uni_cfg.get("arts") or [])
+        else:
+            teacher_specs = list(uni_cfg.get("engineering") or [])
+    elif char.age >= 10:
+        teacher_specs = list(cfg.get("school_teachers") or [])
+    else:
+        teacher_specs = [{"tag": None, "min_age": teacher_cfg["min_age"], "max_age": teacher_cfg["max_age"]}]
+    if not teacher_specs:
+        teacher_specs = [{"tag": None, "min_age": teacher_cfg["min_age"], "max_age": teacher_cfg["max_age"]}]
+
+    num_teachers = len(teacher_specs)
+    genders = [random.choice(["Male", "Female"]) for _ in range(num_kids + num_teachers)]
     ages_kids = [random.randint(max(1, char.age - spread), char.age + spread) for _ in range(num_kids)]
-    age_teacher = random.randint(teacher_cfg["min_age"], teacher_cfg["max_age"])
 
     exclude_full, exclude_first, exclude_combos = collect_cohort_exclusions(char, session, gs=gs)
     names = selfy_engine.generate_names_batch(
@@ -273,14 +308,20 @@ def spawn_school_cohort(
         )
         for i in range(num_kids)
     ]
-    npcs.append(NPC(
-        first_name=names[-1][0],
-        last_name=names[-1][1],
-        age=age_teacher,
-        gender=Gender(genders[-1]),
-        role=NPCRole.TEACHER,
-        char_id=char.id,
-    ))
+    for idx, spec in enumerate(teacher_specs):
+        pos = num_kids + idx
+        lo = int(spec.get("min_age", teacher_cfg["min_age"]))
+        hi = int(spec.get("max_age", teacher_cfg["max_age"]))
+        t_tags = [spec["tag"]] if spec.get("tag") else []
+        npcs.append(NPC(
+            first_name=names[pos][0],
+            last_name=names[pos][1],
+            age=random.randint(lo, hi),
+            gender=Gender(genders[pos]),
+            role=NPCRole.TEACHER,
+            char_id=char.id,
+            tags=t_tags,
+        ))
 
     new_combos = assign_batch_avatars(char, npcs, exclude_combos, session)
     record_used_identities(char, names=[f"{f} {l}" for f, l in names], avatars=new_combos, gs=gs)

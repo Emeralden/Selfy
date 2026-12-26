@@ -8,6 +8,7 @@ import selfy_engine
 
 from SelfyAPI import database
 from SelfyAPI.config import settings
+from SelfyAPI.services.llm import preload_flavor_cache
 from SelfyAPI.routers import (
     auth,
     character,
@@ -19,8 +20,10 @@ from SelfyAPI.routers import (
     office,
     participate,
     pre_school,
+    prison,
     school,
     university,
+    v3_sims,
 )
 from SelfyAPI.routers import self as self_router
 
@@ -34,7 +37,8 @@ async def lifespan(app: FastAPI):
         figma_token=settings.figma_token,
     )
     validated = selfy_engine.validate_all_rules()
-    print(f"selfy_engine ready — validated {len(validated)} YAML rule files.")
+    cached_flavors = preload_flavor_cache()
+    print(f"selfy_engine ready — validated {len(validated)} YAML rule files, preloaded {cached_flavors} cached flavors.")
     yield
 
 
@@ -95,6 +99,8 @@ app.include_router(exam_prep.router, tags=["Exam-Prep"])
 app.include_router(intermediate.router, tags=["Intermediate"])
 app.include_router(university.router, tags=["University"])
 app.include_router(office.router, tags=["Office"])
+app.include_router(prison.router, tags=["Prison"])
+app.include_router(v3_sims.router)
 app.include_router(participate.router, tags=["Participate"])
 app.include_router(character.router, tags=["Character"])
 app.include_router(auth.router, tags=["Security"])

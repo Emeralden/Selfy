@@ -10,10 +10,15 @@ from .models.flavor_cache import FlavorCache
 from .models.npc import NPC
 from .models.skill import CharacterSkill
 
+_engine_kwargs: dict = {}
+if not settings.database_url.startswith("sqlite"):
+    # pool_recycle=240 refreshes idle sockets before Neon's 5-min auto-suspend
+    # without paying a ~150-300ms SELECT 1 pre-ping tax on every single request.
+    _engine_kwargs.update(pool_recycle=240, pool_size=10, max_overflow=20)
+
 engine = sqlmodel.create_engine(
     settings.database_url,
-    pool_pre_ping=True,
-    pool_recycle=1800,
+    **_engine_kwargs,
 )
 
 def create_db_and_tables():
