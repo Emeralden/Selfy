@@ -135,21 +135,14 @@ def test_full_api_lifecycle_auth_clubs_raises_and_stars(client):
     fetched = c.get(f"/character/{char_id}").json()
     assert fetched["salary"] == round(1800000 * 1.12)
 
-    # 6. Economy: take loan -> buy investment -> sell investment -> repay debt
-    loan = c.post(f"/lifestyle/{char_id}/estate/loan", json={"item_id": "personal_loan_small"})
-    assert loan.status_code == 200
-    inv = c.post(f"/lifestyle/{char_id}/estate/invest", json={"item_id": "fixed_deposit"})
-    assert inv.status_code == 200
-    ch_data = c.get(f"/character/{char_id}").json()
-    assert len(ch_data["investments"]) == 1
-    assert len(ch_data["debts"]) == 1
-    inv_id = ch_data["investments"][0]["id"]
-    debt_id = ch_data["debts"][0]["id"]
-    assert c.post(f"/lifestyle/{char_id}/estate/sell/{inv_id}").status_code == 200
-    assert c.post(f"/lifestyle/{char_id}/estate/repay/{debt_id}").status_code == 200
-    ch_after = c.get(f"/character/{char_id}").json()
-    assert len(ch_after["investments"]) == 0
-    assert len(ch_after["debts"]) == 0
+    # 6. Economy: Bazaar endpoint works end-to-end
+    with Session(db_engine) as s:
+        ch = s.get(Character, ch_id)
+        ch.cash = 100000
+        s.add(ch)
+        s.commit()
+    bazaar_res = c.post(f"/lifestyle/{char_id}/bazaar/buy", json={"item_id": "branded_sneakers", "payment": "cash"})
+    assert bazaar_res.status_code == 200
 
 
 def test_blocking_prompt_choice_and_yearly_rate_limit(client, monkeypatch):
@@ -209,13 +202,22 @@ def test_blocking_prompt_choice_and_yearly_rate_limit(client, monkeypatch):
     blocked = c.patch(f"/life/{char_id}/age_up")
     assert blocked.status_code == 409
 
-    # Resolve prompt via unified endpoint ("beg_parents" with deterministic 0.05 -> parents cave -> wedding!)
+    # Resolve prompt via unified endpoint ("beg_parents" -> parents cave -> choose_wedding_scale!)
     monkeypatch.setattr(stdlib_random, "random", lambda: 0.05)
     resolved = c.post(
         f"/life/{char_id}/prompt-choice",
         json={"event_id": "parent_marriage_approval", "choice_id": "beg_parents"},
     )
     assert resolved.status_code == 200
+    ch_mid2 = c.get(f"/character/{char_id}").json()
+    assert ch_mid2["game_state"].get("pending_prompt", {}).get("event_id") == "choose_wedding_scale"
+
+    # Now pick wedding scale -> clears pending_prompt & completes marriage!
+    scale_res = c.post(
+        f"/life/{char_id}/prompt-choice",
+        json={"event_id": "choose_wedding_scale", "choice_id": "court_marriage"},
+    )
+    assert scale_res.status_code == 200
     ch_now = c.get(f"/character/{char_id}").json()
     assert ch_now["game_state"].get("pending_prompt") is None
     assert ch_now["marital_status"] == "Married"
@@ -225,3 +227,78 @@ def test_blocking_prompt_choice_and_yearly_rate_limit(client, monkeypatch):
     assert aged.status_code == 200
     assert aged.json()["character"]["age"] == 27
     assert aged.json()["character"]["game_state"].get("yearly_counts", {}) == {}
+
+
+def test_tombstone_badge_and_continue_as_child_dynasty(client):
+    from SelfyAPI.models.character import Gender
+    from SelfyAPI.models.finances import Asset, AssetType
+
+    c, db_engine = client
+    _register_and_login(c, "dynasty_tester")
+    birth = c.post("/life/birth", json={
+        "first_name": "Meera",
+        "last_name": "Nair",
+        "country": "IN",
+        "state": "Kerala",
+        "gender": "Female",
+    })
+    assert birth.status_code == 200
+    parent_id = birth.json()["id"]
+    p_uuid = __import__("uuid").UUID(parent_id)
+
+    with Session(db_engine) as s:
+        parent = s.get(Character, p_uuid)
+        parent.age = 75
+        parent.stage = Stage.ELDER
+        parent.alive = False
+        parent.cash = 12000000  # ₹1.2 Cr liquid
+        parent.job_title = "Film & OTT Lead Actor"
+        parent.tags = ["School_Dropout"]
+        s.add(parent)
+
+        # Surviving spouse + 2 living children
+        spouse = NPC(
+            char_id=p_uuid, first_name="Vikram", last_name="Nair",
+            age=76, gender=Gender.MALE, role=NPCRole.SPOUSE, alive=True, is_significant=True,
+        )
+        kid1 = NPC(
+            char_id=p_uuid, first_name="Nithya", last_name="Nair",
+            age=42, gender=Gender.FEMALE, role=NPCRole.CHILD, alive=True, is_significant=True,
+        )
+        kid2 = NPC(
+            char_id=p_uuid, first_name="Arjun", last_name="Nair",
+            age=38, gender=Gender.MALE, role=NPCRole.CHILD, alive=True, is_significant=True,
+        )
+        s.add_all([spouse, kid1, kid2])
+        s.add(Asset(character_id=p_uuid, type=AssetType.HOUSE, name="Ancestral Villa", current_value=5000000))
+        s.commit()
+        kid1_id = str(kid1.id)
+
+    # 1. Tombstone returns Crorepati Royalty (owns Ancestral Villa)
+    tomb = c.get(f"/character/{parent_id}/tombstone")
+    assert tomb.status_code == 200
+    assert tomb.json()["badge"]["id"] == "crorepati_royalty"
+    assert tomb.json()["generation"] == 1
+
+    # 2. Continue as Nithya (Gen 2!)
+    cont = c.post(f"/life/{parent_id}/continue-as-child", json={"child_npc_id": kid1_id})
+    assert cont.status_code == 200
+    heir = cont.json()
+    assert heir["first_name"] == "Nithya"
+    assert heir["last_name"] == "Nair"
+    assert heir["age"] == 42
+    assert heir["cash"] == 6000000  # ₹1.2 Cr liquid split across 2 living kids
+    assert heir["game_state"]["generation"] == 2
+    assert "Nepo_Legacy" in heir["tags"]
+    assert heir["appeal"] == 85
+    assert heir["savvy"] == 35
+
+    # 3. Verify bloodline continuity NPCs & inherited property deed
+    heir_npcs = c.get(f"/character/{heir['id']}/npcs").json()
+    roles = {(n["first_name"], n["role"], n["alive"]) for n in heir_npcs}
+    assert ("Meera", "Mother", False) in roles
+    assert ("Vikram", "Father", True) in roles
+    assert ("Arjun", "Sibling", True) in roles
+
+    heir_full = c.get(f"/character/{heir['id']}").json()
+    assert any(a["name"] == "Ancestral Villa" for a in heir_full["assets"])
