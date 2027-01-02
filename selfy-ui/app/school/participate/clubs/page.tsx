@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
+import ErrorState from "@/app/components/ErrorState";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
 import { usePopupStore } from "@/app/store/usePopupStore";
 import { apiClient } from "@/lib/apiClient";
@@ -26,7 +27,7 @@ export default function ClubsPage() {
   const showScenario = usePopupStore((s) => s.showScenario);
 
   // ── Fetch clubs from engine (via API) ──────────────────────────────────────
-  const { data: clubs = [], isLoading: clubsQueryLoading } = useQuery<Club[]>({
+  const { data: clubs = [], isLoading: clubsQueryLoading, isError: clubsError, refetch: refetchClubs } = useQuery<Club[]>({
     queryKey: ["participate-clubs", charId],
     queryFn: async () => (await apiClient.get(`/participate/${charId}/clubs`)).data,
     enabled: !!rawCharId,
@@ -42,6 +43,7 @@ export default function ClubsPage() {
       queryClient.invalidateQueries({ queryKey: ["participate-club", charId] });
       queryClient.invalidateQueries({ queryKey: ["participate-clubs", charId] });
       queryClient.invalidateQueries({ queryKey: ["character", charId] });
+      queryClient.invalidateQueries({ queryKey: ["events", charId] });
       showPopup(data.body, data.title, "emoji_events");
       router.push("/school/participate");
     },
@@ -74,13 +76,12 @@ export default function ClubsPage() {
         <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
           <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
           <div className="relative flex items-center justify-center">
-            <Link href="/school/participate" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/15 bg-amber-500/10 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
+            <Link
+              href="/school/participate"
+              aria-label="Back to participate"
+              className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/15 bg-amber-500/10 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
+            >
+              <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
             </Link>
 
             <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Join a Club</h1>
@@ -95,6 +96,10 @@ export default function ClubsPage() {
         <p className="px-1 text-[13px] font-bold text-slate-400">
           Pick one. You can only be in one club at a time.
         </p>
+
+        {clubsError && (
+          <ErrorState message="Could not load clubs." onRetry={() => refetchClubs()} />
+        )}
 
         {/* ── Loading ── */}
         {isLoading && (

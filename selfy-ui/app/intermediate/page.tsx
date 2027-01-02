@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "../components/Header";
 import PhaseHeader from "../components/PhaseHeader";
 import LoadingScreen from "../components/LoadingScreen";
+import ErrorState from "../components/ErrorState";
 import ChoicePicker from "../components/ChoicePicker";
 import CohortPills from "../components/CohortPills";
 import { ActionList } from "../components/ActionCard";
@@ -14,7 +15,7 @@ import { apiClient } from "@/lib/apiClient";
 export default function IntermediatePage() {
   const charId = useCharacterStore((s) => s.charId) ?? "";
 
-  const { data: character, isLoading } = useQuery({
+  const { data: character, isLoading, isError, refetch } = useQuery({
     queryKey: ["character", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
     enabled: !!charId,
@@ -26,12 +27,22 @@ export default function IntermediatePage() {
     enabled: !!charId && character?.age != null,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, pendingActionId, isPending } = useActionHandler({
     phase: "intermediate",
     charId,
+    charAge: character?.age,
     popupIcon: "palette",
     extraInvalidate: [["intermediate-actions", charId]],
   });
+
+  if (isError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Couldn't load Intermediate status." onRetry={() => refetch()} />
+      </div>
+    );
+  }
 
   if (isLoading || !character) {
     return <LoadingScreen accentClass="text-violet-500" />;
@@ -64,7 +75,7 @@ export default function IntermediatePage() {
             <span className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-200/80">
               No Entrance Rat Race
             </span>
-            <h2 className="mt-1 text-2xl font-black tracking-tight text-white">Chill Arts Era 🎨☕</h2>
+            <h2 className="mt-1 text-2xl font-black tracking-tight text-white">Arts Era 🎨☕</h2>
             <p className="mt-1.5 text-[12px] font-semibold text-violet-100/85">
               Zero coaching stress, max vibes. Cruise through 11th &amp; 12th and head straight into a 3-year B.A. degree at 18.
             </p>
@@ -77,7 +88,7 @@ export default function IntermediatePage() {
             ]}
           />
 
-          <ActionList actions={actions} onSelect={handleAction} disabled={isPending} idPrefix="inter-act" />
+          <ActionList actions={actions} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="inter-act" />
           {actions.length === 0 && <div className="pb-6" />}
         </main>
       </div>

@@ -1,471 +1,254 @@
-"""Single bridge between SelfyAPI (Postgres/LLM) and in-process selfy_engine.
-
-Responsibilities:
-  1. build_context(char, session, npc?) -> WorldContext
-  2. check_and_record_rate_limit(char, key, limit) -> bool (backed by char.game_state.yearly_counts)
-  3. apply_outcome(outcome, char, session, bg_tasks) -> response dict
-"""
+"""Thin single bridge between SelfyAPI (Postgres/LLM) and pure selfy_engine v3 WorldState."""
 
 from __future__ import annotations
 
-import copy
 import hashlib
+import logging
 from typing import Any
+import uuid
 
 from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import select
-from selfy_engine import (
-    AssetContext,
-    CharContext,
-    DebtContext,
-    EngineOutcome,
-    InvestmentContext,
-    NpcContext,
-    SkillContext,
-    WorldContext,
-)
+import selfy_engine
+from selfy_engine import EngineResult, RuntimeContext, WorldState
+from selfy_engine.domain.valuations import investment_liquidation_value, liquidation_value
 
-from SelfyAPI.constants import CURRENT_COHORT_TAG
-from SelfyAPI.models.character import Character, Gender, MaritalStatus, Stage
+from SelfyAPI.models.character import Character
+from SelfyAPI.models.enums import AssetType, DebtType, Gender, InvestmentType, MaritalStatus, Stage
 from SelfyAPI.models.event import LifeEvent
-from SelfyAPI.models.finances import Asset, AssetType, Debt, DebtType, Investment, InvestmentType
-from SelfyAPI.models.npc import NPC, NPCRole
-from SelfyAPI.models.skill import CharacterSkill
 from SelfyAPI.models.user import User
-from SelfyAPI.services.director import embed_and_save, generate_eulogy
-from SelfyAPI.services.llm import generate_flavor, get_cached_flavor
-from SelfyAPI.services.social import purge_npcs, spawn_npcs_from_op
+from SelfyAPI.schemas.character import (
+    AssetRead,
+    CharacterRead,
+    CharacterSummary,
+    DebtRead,
+    EnterpriseRead,
+    InvestmentRead,
+    PetRead,
+)
+from SelfyAPI.services.director import generate_eulogy_from_context, select_milestone_memories
+from SelfyAPI.services.llm import generate_flavor, resolve_flavor
+
+logger = logging.getLogger(__name__)
+
+_INTERNAL_GAME_STATE_KEYS: frozenset[str] = frozenset({
+    "used_names", "used_avatars", "seen_events", "pending_prompt_queue",
+})
 
 
-def _ensure_game_state(char: Character) -> dict[str, Any]:
-    gs = copy.deepcopy(char.game_state or {})
-    gs.setdefault("counters", {})
-    gs.setdefault("yearly_counters", {})
-    gs.setdefault("yearly_counts", {})
-    gs.setdefault("flags", {})
-    gs.setdefault("seen_events", {})
-    gs.setdefault("scheduled", [])
-    gs.setdefault("used_names", [])
-    gs.setdefault("used_avatars", [])
-    return gs
+def load_world_state(char: Character, session) -> WorldState:
+    """Load & validate authoritative WorldState once per request session."""
+    key = f"ws:{char.id}"
+    cached = session.info.get(key)
+    if cached is not None:
+        return cached
+    if char.world_state is None:
+        raise RuntimeError(
+            f"Character {char.id} has world_state=NULL. "
+            "Ensure v1->v2 migration completed before serving requests."
+        )
+    ws = selfy_engine.upgrade_world_state(char.world_state)
+    session.info[key] = ws
+    return ws
 
 
-def _npc_to_ctx(npc: NPC) -> NpcContext:
-    return NpcContext(
-        id=str(npc.id),
-        first_name=npc.first_name,
-        last_name=npc.last_name,
-        age=npc.age,
-        gender=npc.gender.value if hasattr(npc.gender, "value") else str(npc.gender),
-        role=npc.role.value if hasattr(npc.role, "value") else str(npc.role),
-        alive=npc.alive,
-        temperament=npc.temperament,
-        affection=npc.affection,
-        trust=npc.trust,
-        respect=npc.respect,
-        resentment=npc.resentment,
-        is_significant=npc.is_significant,
-        tags=list(npc.tags or []),
-    )
+def invalidate_world_state_cache(char_id: Any, session) -> None:
+    session.info.pop(f"ws:{char_id}", None)
 
 
-def build_context(char: Character, session, npc: NPC | None = None) -> WorldContext:
-    """Build a complete WorldContext snapshot from DB models in one clean pass."""
-    npcs = session.exec(select(NPC).where(NPC.char_id == char.id)).all()
-    investments = session.exec(select(Investment).where(Investment.character_id == char.id)).all()
-    assets = session.exec(select(Asset).where(Asset.character_id == char.id)).all()
-    debts = session.exec(select(Debt).where(Debt.character_id == char.id)).all()
-    skills = session.exec(select(CharacterSkill).where(CharacterSkill.character_id == char.id)).all()
+def sync_char_headers(char: Character, ws: WorldState) -> None:
+    """Project the 13 indexed Character header columns + JSONB column from WorldState."""
+    c = ws.char
+    char.first_name = c.first_name
+    char.last_name = c.last_name
+    char.gender = Gender(c.gender)
+    char.country = c.country
+    char.state = c.state
+    char.age = int(c.age)
+    char.stage = Stage(c.stage)
+    char.alive = bool(c.alive)
+    char.cash = int(c.cash)
+    char.job_title = c.job_title
+    char.avatar_url = c.avatar_url
+    char.world_state = ws.model_dump(mode="json")
+    flag_modified(char, "world_state")
 
-    gs = _ensure_game_state(char)
-    # Back-compat migration: mirror any legacy Club_* / Drop_Year / Result_Pending / Expelled tags cleanly
-    tags = list(char.tags or [])
-    if not gs.get("active_club"):
-        legacy_club = next((t for t in tags if t.startswith("Club_")), None)
-        if legacy_club:
-            gs["active_club"] = legacy_club.removeprefix("Club_").lower()
-    if "Drop_Year" in tags and not gs["flags"].get("drop_year_used"):
-        gs["flags"]["drop_year_used"] = True
-    if "Result_Pending" in tags and not gs["flags"].get("result_pending"):
-        gs["flags"]["result_pending"] = True
-    if "Expelled" in tags and not gs["flags"].get("expelled"):
-        gs["flags"]["expelled"] = True
 
-    char_ctx = CharContext(
-        id=str(char.id),
+def sanitize_game_state_for_client(ws_or_gs: WorldState | dict[str, Any] | None) -> dict[str, Any]:
+    """Strip server-internal bookkeeping (used_names, used_avatars, seen_events, pity:*) for clients."""
+    if ws_or_gs is None:
+        return {}
+    if isinstance(ws_or_gs, WorldState):
+        raw = {
+            "schema_version": ws_or_gs.schema_version,
+            "generation": ws_or_gs.generation,
+            "dynasty_parent_id": ws_or_gs.dynasty_parent_id,
+            "active_club": ws_or_gs.active_club,
+            "counters": dict(ws_or_gs.counters),
+            "yearly_counters": dict(ws_or_gs.yearly_counters),
+            "yearly_counts": dict(ws_or_gs.yearly_counts),
+            "scheduled": list(ws_or_gs.scheduled),
+            "pending_prompt": ws_or_gs.pending_prompt.model_dump() if ws_or_gs.pending_prompt else None,
+            "flags": dict(ws_or_gs.flags),
+        }
+    else:
+        raw = dict(ws_or_gs)
+    out = {k: v for k, v in raw.items() if k not in _INTERNAL_GAME_STATE_KEYS}
+    if isinstance(out.get("counters"), dict):
+        out["counters"] = {
+            k: v for k, v in out["counters"].items()
+            if not str(k).startswith("pity:")
+        }
+    return out
+
+
+def _project_pets(ws: WorldState) -> list[PetRead]:
+    return [
+        PetRead(
+            id=p.id,
+            name=p.name,
+            breed=p.breed,
+            emoji=p.emoji,
+            age=p.age,
+            health=p.health,
+            craziness=p.craziness,
+        )
+        for p in ws.pets
+    ]
+
+
+def _safe_asset_type(raw: str) -> AssetType:
+    try:
+        return AssetType(raw.lower())
+    except ValueError:
+        return AssetType.ELECTRONICS
+
+
+def _safe_investment_type(raw: str) -> InvestmentType:
+    try:
+        return InvestmentType(raw.lower())
+    except ValueError:
+        return InvestmentType.STOCK
+
+
+def _project_assets(ws: WorldState, cid: uuid.UUID) -> list[AssetRead]:
+    out: list[AssetRead] = []
+    for p in ws.properties:
+        out.append(AssetRead(id=uuid.UUID(p.id), character_id=cid, type=AssetType.HOUSE, name=p.name, current_value=liquidation_value(p)))
+    for v in ws.vehicles:
+        out.append(AssetRead(id=uuid.UUID(v.id), character_id=cid, type=AssetType.VEHICLE, name=v.name, current_value=liquidation_value(v)))
+    for j in ws.jewelry:
+        out.append(AssetRead(id=uuid.UUID(j.id), character_id=cid, type=AssetType.JEWELRY, name=j.name, current_value=liquidation_value(j)))
+    for m in ws.misc_assets:
+        out.append(AssetRead(id=uuid.UUID(m.id), character_id=cid, type=_safe_asset_type(m.type), name=m.name, current_value=liquidation_value(m)))
+    return out
+
+
+def project_character_summary(char: Character) -> CharacterSummary:
+    return CharacterSummary(
+        id=char.id,
         first_name=char.first_name,
         last_name=char.last_name,
-        gender=char.gender.value if hasattr(char.gender, "value") else str(char.gender),
+        gender=char.gender,
         country=char.country,
         state=char.state,
         age=char.age,
-        stage=char.stage.value if hasattr(char.stage, "value") else str(char.stage),
+        stage=char.stage,
         alive=char.alive,
-        marital_status=char.marital_status.value if hasattr(char.marital_status, "value") else str(char.marital_status),
         cash=char.cash,
-        salary=char.salary,
         job_title=char.job_title,
-        university_tier=char.university_tier,
         avatar_url=char.avatar_url,
-        body=char.body,
-        mind=char.mind,
-        joy=char.joy,
-        appeal=char.appeal,
-        savvy=char.savvy,
-        fertility=char.fertility,
-        immunity=char.immunity,
-        discipline=char.discipline,
-        sociability=char.sociability,
-        karma=char.karma,
-        grades=char.grades,
-        tags=tags,
-        game_state=gs,
     )
 
-    return WorldContext(
-        char=char_ctx,
-        npc=_npc_to_ctx(npc) if npc is not None else None,
-        npcs=[_npc_to_ctx(n) for n in npcs],
+
+def project_character_read(ws: WorldState, *, user_id: uuid.UUID | None = None) -> dict[str, Any]:
+    """Project full CharacterRead JSON dict purely from an in-memory WorldState."""
+    c = ws.char
+    cid = uuid.UUID(c.id)
+    uid = user_id or uuid.UUID(int=0)
+    ctx = RuntimeContext.from_world_state(ws, deep_copy=False)
+    enterprises = selfy_engine.project_enterprises_read(ctx) if c.alive else []
+    capabilities = selfy_engine.get_capabilities(ctx)
+    return CharacterRead(
+        id=cid,
+        user_id=uid,
+        first_name=c.first_name,
+        last_name=c.last_name,
+        gender=Gender(c.gender),
+        country=c.country,
+        state=c.state,
+        age=c.age,
+        stage=Stage(c.stage),
+        alive=c.alive,
+        cash=c.cash,
+        body=c.body,
+        mind=c.mind,
+        joy=c.joy,
+        appeal=c.appeal,
+        savvy=c.savvy,
+        marital_status=MaritalStatus(c.marital_status),
+        fertility=c.fertility,
+        immunity=c.immunity,
+        discipline=c.discipline,
+        sociability=c.sociability,
+        karma=c.karma,
+        grades=c.grades,
+        university_tier=c.university_tier,
+        job_title=c.job_title,
+        salary=c.salary,
+        avatar_url=c.avatar_url,
+        tags=list(c.tags),
+        game_state=sanitize_game_state_for_client(ws),
         investments=[
-            InvestmentContext(
-                id=str(i.id), type=i.type.value, name=i.name,
-                purchase_price=i.purchase_price, current_value=i.current_value,
+            InvestmentRead(
+                id=uuid.UUID(i.id),
+                character_id=cid,
+                type=_safe_investment_type(i.type),
+                name=i.name,
+                purchase_price=i.purchase_price,
+                current_value=investment_liquidation_value(i, ws.flags.get("market_prices")),
                 purchased_at_age=i.purchased_at_age,
             )
-            for i in investments
+            for i in ws.investments
         ],
-        assets=[
-            AssetContext(id=str(a.id), type=a.type.value, name=a.name, current_value=a.current_value)
-            for a in assets
-        ],
+        assets=_project_assets(ws, cid),
         debts=[
-            DebtContext(
-                id=str(d.id), type=d.type.value, principal=d.principal,
-                remaining_balance=d.remaining_balance, interest_rate=d.interest_rate,
+            DebtRead(
+                id=uuid.UUID(d.id),
+                character_id=cid,
+                type=DebtType(d.type.lower()),
+                principal=d.principal,
+                remaining_balance=d.remaining_balance,
+                interest_rate=d.interest_rate,
+                linked_asset_id=d.linked_asset_id,
             )
-            for d in debts
+            for d in ws.debts
         ],
-        skills=[
-            SkillContext(category_id=s.category_id, option_id=s.option_id, level=s.level)
-            for s in skills
-        ],
-    )
+        pets=_project_pets(ws),
+        capabilities=capabilities,
+        enterprises=[EnterpriseRead(**e) for e in enterprises],
+    ).model_dump(mode="json")
 
 
-def check_and_record_rate_limit(char: Character, rate_key: str, limit: int) -> bool:
-    """Check and increment per-year action count inside char.game_state (auto-resets on Age-Up)."""
-    if limit <= 0:
-        return True
-    gs = _ensure_game_state(char)
-    counts = gs["yearly_counts"]
-    used = int(counts.get(rate_key, 0))
-    if used >= limit:
-        return False
-    counts[rate_key] = used + 1
-    char.game_state = gs
-    return True
+def build_context(char: Character, session, npc_id: str | None = None) -> RuntimeContext:
+    """Build an isolated working RuntimeContext from Character.world_state."""
+    ws = load_world_state(char, session)
+    return RuntimeContext.from_world_state(ws, npc_id=str(npc_id) if npc_id is not None else None, deep_copy=True)
 
 
-def _enrich_text(
-    text: str, tone: str, key_prefix: str, session, bg_tasks: BackgroundTasks
-) -> str:
-    """Instant RAM/Postgres cached LLM flavor rewrite (non-blocking background refresh on miss)."""
+def _enrich_text(text: str, tone: str, key_prefix: str, session, bg_tasks: BackgroundTasks) -> str:
     if not text:
         return text
     text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
     event_id = f"{key_prefix}:{text_hash}"
-    cache_key = f"event:{event_id}:{tone}:v1.0"
-    cached = get_cached_flavor(cache_key, session)
-    if cached:
-        return cached
-    bg_tasks.add_task(generate_flavor, event_id, "1.0", text, tone)
-    return text
+    return resolve_flavor(event_id, text, tone, session, bg_tasks, generator=generate_flavor)
 
 
-async def apply_outcome(
-    outcome: EngineOutcome,
-    char: Character,
-    session,
-    bg_tasks: BackgroundTasks,
-    *,
-    npc: NPC | None = None,
-    commit: bool = True,
-) -> dict[str, Any]:
-    """THE single atomic committer translating EngineOutcome -> Postgres + Events + Response."""
-    if outcome.error:
-        raise HTTPException(status_code=outcome.error_status, detail=outcome.error)
-
-    gs = _ensure_game_state(char)
-    tags = list(char.tags or [])
-
-    # Pre-index related entities for fast mutation
-    npcs_by_id: dict[str, NPC] = {
-        str(n.id): n for n in session.exec(select(NPC).where(NPC.char_id == char.id)).all()
-    }
-    if npc is not None:
-        npcs_by_id[str(npc.id)] = npc
-
-    inv_by_id = {
-        str(i.id): i for i in session.exec(select(Investment).where(Investment.character_id == char.id)).all()
-    }
-    asset_by_id = {
-        str(a.id): a for a in session.exec(select(Asset).where(Asset.character_id == char.id)).all()
-    }
-    debt_by_id = {
-        str(d.id): d for d in session.exec(select(Debt).where(Debt.character_id == char.id)).all()
-    }
-    skills_by_key = {
-        (s.category_id, s.option_id): s
-        for s in session.exec(select(CharacterSkill).where(CharacterSkill.character_id == char.id)).all()
-    }
-
-    npc_deleted = False
-    unfriended = False
-    spawned_popups: list[dict[str, Any]] = []
-    spawned_memories: list[str] = []
-
-    # ── Execute all atomic ops ────────────────────────────────────────────────
-    for op in outcome.ops:
-        if op.op == "stat":
-            for stat, delta in op.deltas.items():
-                if hasattr(char, stat):
-                    setattr(char, stat, getattr(char, stat) + int(delta))
-
-        elif op.op == "cash":
-            char.cash += int(op.delta)
-
-        elif op.op == "set":
-            for field, val in op.fields.items():
-                if field == "stage" and val is not None:
-                    char.stage = Stage(val)
-                elif field == "marital_status" and val is not None:
-                    char.marital_status = MaritalStatus(val)
-                elif hasattr(char, field):
-                    setattr(char, field, val)
-
-        elif op.op == "tag":
-            for t in op.add:
-                if t not in tags:
-                    tags.append(t)
-            if op.remove:
-                tags = [t for t in tags if t not in op.remove]
-
-        elif op.op == "counter":
-            bucket = gs["yearly_counters"] if op.scope == "year" else gs["counters"]
-            cur = int(bucket.get(op.key, 0))
-            val = op.set_value if op.set_value is not None else (cur + (op.add or 0))
-            if op.max_val is not None:
-                val = min(op.max_val, val)
-            if op.min_val is not None:
-                val = max(op.min_val, val)
-            bucket[op.key] = val
-
-        elif op.op == "state":
-            if op.reset_yearly:
-                gs["yearly_counts"] = {}
-                gs["yearly_counters"] = {}
-            for k, v in op.set_flags.items():
-                gs["flags"][k] = v
-            for k in op.delete_flags:
-                gs["flags"].pop(k, None)
-            if op.clear_active_club:
-                gs["active_club"] = None
-                tags = [t for t in tags if not t.startswith("Club_")]
-            elif op.active_club is not None:
-                gs["active_club"] = op.active_club
-            if op.mark_seen_event:
-                gs["seen_events"][op.mark_seen_event] = int(gs["seen_events"].get(op.mark_seen_event, 0)) + 1
-
-        elif op.op == "npc":
-            targets: list[NPC] = []
-            if op.target_id and op.target_id in npcs_by_id:
-                targets = [npcs_by_id[op.target_id]]
-            elif op.target_roles:
-                role_set = set(op.target_roles)
-                targets = [
-                    n for n in npcs_by_id.values()
-                    if n.role.value in role_set and (not op.alive_only or n.alive)
-                ]
-
-            for target in targets:
-                if op.age_delta:
-                    target.age += op.age_delta
-                for stat, delta in op.stat_deltas.items():
-                    if hasattr(target, stat):
-                        cur = getattr(target, stat)
-                        base = 50 if cur is None else cur
-                        setattr(target, stat, max(0, min(100, base + delta)))
-                if op.alive is not None:
-                    target.alive = op.alive
-
-                if op.unfriend:
-                    unfriended = True
-                    if CURRENT_COHORT_TAG in (target.tags or []):
-                        target.role = NPCRole.CLASSMATE
-                        target.is_significant = False
-                        session.add(target)
-                    else:
-                        session.delete(target)
-                        npcs_by_id.pop(str(target.id), None)
-                        if npc is not None and target.id == npc.id:
-                            npc_deleted = True
-                    continue
-
-                if op.role_change:
-                    if target.role == NPCRole.CLASSMATE and CURRENT_COHORT_TAG not in (target.tags or []):
-                        target.tags = list(target.tags or []) + [CURRENT_COHORT_TAG]
-                    target.role = NPCRole(op.role_change)
-                if op.mark_significant:
-                    target.is_significant = True
-                session.add(target)
-
-        elif op.op == "spawn_npc":
-            created = spawn_npcs_from_op(char, session, op, gs=gs)
-            for new_npc in created:
-                npcs_by_id[str(new_npc.id)] = new_npc
-                if op.memory_template:
-                    is_male = new_npc.gender == Gender.MALE
-                    word = (
-                        ("brother" if is_male else "sister")
-                        if op.template == "sibling"
-                        else ("boy" if is_male else "girl")
-                    )
-                    text = op.memory_template.format(
-                        first_name=new_npc.first_name,
-                        last_name=new_npc.last_name,
-                        full_name=f"{new_npc.first_name} {new_npc.last_name}".strip(),
-                        age=new_npc.age,
-                        word=word,
-                    )
-                    spawned_memories.append(text)
-                    if op.popup_title:
-                        spawned_popups.append({
-                            "id": f"spawn_{op.template}_{new_npc.id}",
-                            "title": op.popup_title,
-                            "text_base": text,
-                            "icon": op.popup_icon or "auto_awesome",
-                            "choices": [],
-                            "blocking": False,
-                        })
-
-        elif op.op == "purge_npcs":
-            purge_npcs(char, session, roles=op.roles, only_non_significant=op.only_non_significant, commit=False)
-
-        elif op.op == "finance":
-            p = op.payload
-            if op.kind == "add_asset":
-                session.add(Asset(
-                    character_id=char.id,
-                    type=AssetType(p["type"]),
-                    name=p["name"],
-                    current_value=int(p["current_value"]),
-                ))
-            elif op.kind == "add_investment":
-                session.add(Investment(
-                    character_id=char.id,
-                    type=InvestmentType(p["type"]),
-                    name=p["name"],
-                    purchase_price=int(p["purchase_price"]),
-                    current_value=int(p["current_value"]),
-                    purchased_at_age=int(p["purchased_at_age"]),
-                ))
-            elif op.kind == "add_debt":
-                session.add(Debt(
-                    character_id=char.id,
-                    type=DebtType(p["type"]),
-                    principal=int(p["principal"]),
-                    remaining_balance=int(p["remaining_balance"]),
-                    interest_rate=float(p["interest_rate"]),
-                ))
-            elif op.kind == "update_investment":
-                if inv := inv_by_id.get(p["id"]):
-                    inv.current_value = int(p["current_value"])
-                    session.add(inv)
-            elif op.kind == "delete_investment":
-                if inv := inv_by_id.pop(p["id"], None):
-                    session.delete(inv)
-            elif op.kind == "update_asset":
-                if asset := asset_by_id.get(p["id"]):
-                    asset.current_value = int(p["current_value"])
-                    session.add(asset)
-            elif op.kind == "update_debt":
-                if debt := debt_by_id.get(p["id"]):
-                    debt.remaining_balance = int(p["remaining_balance"])
-                    session.add(debt)
-            elif op.kind == "delete_debt":
-                if debt := debt_by_id.pop(p["id"], None):
-                    session.delete(debt)
-
-        elif op.op == "skill":
-            skey = (op.category_id, op.option_id)
-            if op.kind == "enroll":
-                sk = CharacterSkill(
-                    character_id=char.id,
-                    category_id=op.category_id,
-                    option_id=op.option_id,
-                    level=op.level,
-                )
-                session.add(sk)
-                skills_by_key[skey] = sk
-            elif op.kind == "set_level":
-                if sk := skills_by_key.get(skey):
-                    sk.level = op.level
-                    session.add(sk)
-            elif op.kind == "drop":
-                if sk := skills_by_key.pop(skey, None):
-                    session.delete(sk)
-
-        elif op.op == "schedule":
-            if op.action == "add":
-                gs["scheduled"].append({
-                    "schedule_id": op.schedule_id,
-                    "fire_at_age": op.fire_at_age,
-                    "event_id": op.event_id,
-                    "npc_id": op.npc_id,
-                    "if_npc_alive": op.if_npc_alive,
-                    "if_female_alive": op.if_female_alive,
-                    "data": op.data,
-                })
-            elif op.action == "remove":
-                gs["scheduled"] = [s for s in gs["scheduled"] if s.get("schedule_id") != op.schedule_id]
-
-    # Record optional rate key (used by skills.effort)
-    if rate_key := outcome.meta.get("rate_key"):
-        gs["yearly_counts"][rate_key] = int(gs["yearly_counts"].get(rate_key, 0)) + 1
-
-    # Pending interactive prompt persistence
-    if outcome.clear_pending_prompt:
-        gs["pending_prompt"] = None
-    if outcome.pending_prompt is not None:
-        gs["pending_prompt"] = outcome.pending_prompt.model_dump()
-
-    # Handle character death (deactivate active pointer + generate eulogy)
-    if outcome.meta.get("died"):
-        user = session.get(User, char.user_id)
-        if user and user.active_character_id == char.id:
-            user.active_character_id = None
-            session.add(user)
-        try:
-            eulogy = await generate_eulogy(
-                char.id, f"{char.first_name} {char.last_name}".strip(), char.age, session
-            )
-            if eulogy:
-                spawned_memories.append(eulogy)
-        except Exception:
-            pass
-
-    # Re-assign JSON columns so SQLAlchemy always marks them dirty
-    char.tags = tags
-    char.game_state = gs
-    session.add(char)
-
-    # ── Enrich popups & log LifeEvents ────────────────────────────────────────
+def _build_scenarios_out(result: EngineResult, ws: WorldState, session, bg_tasks: BackgroundTasks) -> list[dict[str, Any]]:
     scenarios_out: list[dict[str, Any]] = []
-    for pop in outcome.popups:
-        text = (
-            _enrich_text(pop.text, pop.tone, pop.id, session, bg_tasks)
-            if pop.enrich else pop.text
-        )
+    for pop in result.popups:
+        text = _enrich_text(pop.text, pop.tone, pop.id, session, bg_tasks) if pop.enrich else pop.text
         scenarios_out.append({
             "id": pop.id,
             "title": pop.title,
@@ -475,30 +258,102 @@ async def apply_outcome(
             "blocking": pop.blocking,
             "npc_id": pop.npc_id,
         })
-    scenarios_out.extend(spawned_popups)
+    active = ws.pending_prompt
+    if active is not None and active.choices:
+        existing = next((item for item in scenarios_out if item.get("id") == active.event_id), None)
+        if existing is None:
+            scenarios_out.append({
+                "id": active.event_id,
+                "title": active.title,
+                "text_base": active.text,
+                "icon": active.icon,
+                "choices": [c.model_dump() for c in active.choices],
+                "blocking": active.blocking,
+                "npc_id": active.npc_id,
+            })
+        elif not existing.get("choices"):
+            existing["choices"] = [c.model_dump() for c in active.choices]
+            existing["blocking"] = active.blocking
+            existing["npc_id"] = active.npc_id
+    if active is not None:
+        for item in scenarios_out:
+            if item.get("id") != active.event_id:
+                item["choices"] = []
+                item["blocking"] = False
+    return scenarios_out
+
+
+async def commit_engine_result(
+    result: EngineResult,
+    char: Character,
+    session,
+    bg_tasks: BackgroundTasks,
+    *,
+    extra: dict[str, Any] | None = None,
+    commit: bool = True,
+) -> dict[str, Any]:
+    """Commit a finalized EngineResult's WorldState, LifeEvents, and pool-free eulogy."""
+    if result.error:
+        raise HTTPException(status_code=result.error_status, detail=result.error)
+
+    ws: WorldState = result.world_state if isinstance(result.world_state, WorldState) else load_world_state(char, session)
+    sync_char_headers(char, ws)
+    session.info[f"ws:{char.id}"] = ws
+    session.add(char)
+
+    scenarios_out = _build_scenarios_out(result, ws, session, bg_tasks)
 
     new_events_models: list[LifeEvent] = []
-    for mem in outcome.memories:
-        text = (
+    display_text_by_id: dict[str, str] = {}
+    for mem in result.memories:
+        display_text = (
             _enrich_text(mem.text, mem.tone, mem.enrich_key or "mem", session, bg_tasks)
             if mem.enrich else mem.text
         )
-        if text:
-            evt = LifeEvent(char_id=char.id, age=char.age, text=text)
+        if mem.text:
+            evt = LifeEvent(char_id=char.id, age=ws.char.age, text=mem.text)
             session.add(evt)
             new_events_models.append(evt)
+            display_text_by_id[str(evt.id)] = display_text
 
-    for text in spawned_memories:
-        if text:
-            evt = LifeEvent(char_id=char.id, age=char.age, text=text)
-            session.add(evt)
-            new_events_models.append(evt)
+    # Pool-free 2-step inline eulogy on death (zero DB connection held during Gemini call)
+    if result.meta.get("died"):
+        user = session.get(User, char.user_id)
+        if user and user.active_character_id == char.id:
+            user.active_character_id = None
+            session.add(user)
+        char_id = char.id
+        char_name = f"{ws.char.first_name} {ws.char.last_name}".strip()
+        char_age = ws.char.age
+        session.flush()
+        milestones = select_milestone_memories(char_id, session, limit=20)
+        if commit:
+            session.commit()
 
-    if commit:
+        eulogy = await generate_eulogy_from_context(char_name, char_age, milestones)
+        if eulogy and commit:
+            # Because expire_on_commit=False, expire + populate_existing + FOR UPDATE avoids stale writes
+            session.expire(char)
+            fresh_char = session.exec(
+                select(Character)
+                .where(Character.id == char_id)
+                .execution_options(populate_existing=True)
+                .with_for_update()
+            ).first()
+            if fresh_char is not None and fresh_char.world_state is not None:
+                fresh_ws = selfy_engine.upgrade_world_state(fresh_char.world_state)
+                fresh_ws.flags["eulogy"] = eulogy
+                sync_char_headers(fresh_char, fresh_ws)
+                session.add(fresh_char)
+                evt = LifeEvent(char_id=char_id, age=char_age, text=eulogy)
+                session.add(evt)
+                new_events_models.append(evt)
+                display_text_by_id[str(evt.id)] = eulogy
+                session.info[f"ws:{char_id}"] = fresh_ws
+                ws = fresh_ws
+                session.commit()
+    elif commit:
         session.commit()
-        for evt in new_events_models:
-            session.refresh(evt)
-            bg_tasks.add_task(embed_and_save, evt.id)
 
     primary = scenarios_out[0] if scenarios_out else {"title": "", "text_base": "", "icon": "auto_awesome"}
     follow_ups = scenarios_out[1:] if len(scenarios_out) > 1 else []
@@ -507,17 +362,19 @@ async def apply_outcome(
         "title": primary["title"],
         "body": primary["text_base"],
         "icon": primary.get("icon", "auto_awesome"),
-        "success": outcome.success,
+        "success": result.success,
+        "character": project_character_read(ws, user_id=char.user_id),
         "scenarios": scenarios_out,
         "follow_up_scenarios": follow_ups,
-        "new_events": [{"id": str(e.id), "age": e.age, "text": e.text} for e in new_events_models],
+        "new_events": [
+            {"id": str(e.id), "age": e.age, "text": display_text_by_id.get(str(e.id), e.text)}
+            for e in new_events_models
+        ],
     }
-    if outcome.roll is not None:
-        response["roll"] = outcome.roll.model_dump()
-    if npc_deleted:
-        response["deleted"] = True
-    if unfriended:
-        response["unfriend"] = True
-    if outcome.meta:
-        response.update({k: v for k, v in outcome.meta.items() if k not in ("rate_key",)})
+    if result.roll is not None:
+        response["roll"] = result.roll.model_dump()
+    if result.meta:
+        response.update({k: v for k, v in result.meta.items() if k not in ("rate_key", "rate_keys")})
+    if extra:
+        response.update(extra)
     return response

@@ -4,6 +4,7 @@
  *
  * Used by: app/page.tsx, app/user/page.tsx, app/user/saved-lives/page.tsx
  */
+import { TAGS } from "@/lib/tags";
 
 export type StageMeta = {
   label: string;
@@ -19,8 +20,9 @@ export const STAGE_META: Record<string, StageMeta> = {
   "Intermediate": { label: "Intermediate", icon: "palette",         route: "/intermediate" },
   "Exam-Prep":    { label: "Exam Prep",    icon: "menu_book",       route: "/exam-prep" },
   "University": { label: "University", icon: "account_balance",  route: "/university" },
-  "Adult":      { label: "Office",     icon: "work",             route: "/office" },
-  "Elder":      { label: "Office",     icon: "work",             route: "/office" },
+  "Adult":      { label: "Office",     icon: "work",              route: "/office" },
+  "Elder":      { label: "Legacy",     icon: "workspace_premium", route: "/office" },
+  "Prison":     { label: "Central Jail", icon: "gavel",          route: "/prison" },
 };
 
 /** Fallback for unknown stages. */
@@ -45,17 +47,22 @@ export function getSchoolStageLabel(
   jobTitle?: string | null,
 ): { label: string; icon: string } {
   if (stage === "School") {
-    if (tags?.includes("School_Dropout")) return { label: "Dropped", icon: "block" };
+    if (tags?.includes(TAGS.SCHOOL_DROPOUT)) return { label: "Dropped", icon: "block" };
     if (age != null) {
       if (age <= 9)  return { label: "Junior School", icon: "cottage" };
       if (age <= 12) return { label: "Middle School", icon: "school" };
       return               { label: "Senior School",  icon: "domain" };
     }
   }
-  if (stage === "Adult" || stage === "Elder") {
+  if (stage === "Adult") {
     return jobTitle
       ? { label: "Office", icon: "work" }
       : { label: "Job Hunt", icon: "work_outline" };
+  }
+  if (stage === "Elder") {
+    return jobTitle && jobTitle !== "Retired"
+      ? { label: "Office", icon: "work" }
+      : { label: "Legacy", icon: "workspace_premium" };
   }
   const meta = getStageMeta(stage);
   return { label: meta.label, icon: meta.icon };

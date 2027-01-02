@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 // ── ChoicePicker ──────────────────────────────────────────────────────────────
 // Shell matches ScenarioCard exactly — same strip, same icon bubble, same card.
@@ -35,6 +35,18 @@ export default function ChoicePicker({
   const outcomeEntries = Object.entries(action.outcomes);
   const [picked, setPicked] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isLoading) setPicked(null);
+  }, [isLoading]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isLoading) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isLoading, onClose]);
+
   const handlePick = (key: string) => {
     if (picked || isLoading) return;
     setPicked(key);      // flash visual feedback instantly
@@ -45,13 +57,18 @@ export default function ChoicePicker({
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-6"
       style={{ backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" }}
-      onClick={onClose}
+      onClick={() => {
+        if (!isLoading) onClose();
+      }}
     >
       {/* Dark vignette */}
       <div className="absolute inset-0 bg-slate-950/30 vignette-overlay" />
 
       {/* ── Card — same shell as ScenarioCard ── */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={action.label}
         onClick={(e) => e.stopPropagation()}
         className={[
           "relative z-10 w-full max-w-sm overflow-hidden",

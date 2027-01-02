@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Header from "../components/Header";
 import PhaseHeader from "../components/PhaseHeader";
 import LoadingScreen from "../components/LoadingScreen";
+import ErrorState from "../components/ErrorState";
 import ChoicePicker from "../components/ChoicePicker";
 import CohortPills from "../components/CohortPills";
 import { ActionList } from "../components/ActionCard";
@@ -15,7 +16,7 @@ import { levelColor } from "@/lib/levelColors";
 export default function UniversityPage() {
   const charId = useCharacterStore((s) => s.charId) ?? "";
 
-  const { data: character, isLoading } = useQuery({
+  const { data: character, isLoading, isError, refetch } = useQuery({
     queryKey: ["character", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
     enabled: !!charId,
@@ -33,12 +34,22 @@ export default function UniversityPage() {
     enabled: !!charId && character?.age != null,
   });
 
-  const { handleAction, pickOutcome, dismissChoice, pendingChoice, isPending } = useActionHandler({
+  const { handleAction, pickOutcome, dismissChoice, pendingChoice, pendingActionId, isPending } = useActionHandler({
     phase: "university",
     charId,
+    charAge: character?.age,
     popupIcon: "account_balance",
-    extraInvalidate: [["university-actions", charId], ["university-standing", charId]],
+    extraInvalidate: [["university-actions", charId], ["university-standing", charId], ["net-worth", charId]],
   });
+
+  if (isError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Couldn't load university standing." onRetry={() => refetch()} />
+      </div>
+    );
+  }
 
   if (isLoading || !character || isStandingLoading) {
     return <LoadingScreen />;
@@ -174,7 +185,7 @@ export default function UniversityPage() {
             ]}
           />
 
-          <ActionList actions={uniActions} onSelect={handleAction} disabled={isPending} idPrefix="university-action" />
+          <ActionList actions={uniActions} onSelect={handleAction} disabled={isPending} pendingActionId={pendingActionId} idPrefix="university-action" />
           {uniActions.length === 0 && <div className="pb-6" />}
         </main>
       </div>

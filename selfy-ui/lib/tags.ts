@@ -1,34 +1,35 @@
-/**
- * Canonical tag string constants — frontend side.
- *
- * Never use raw "School_Dropout" string literals in page files.
- * Import from here so a tag rename is a 1-line change.
- *
- * Mirror: SelfyAPI/constants.py (keep in sync when renaming)
- */
+/** Typed frontend names for the shared API/UI tag values. */
+import tagValues from "./tag_values.json";
 
 export const TAGS = {
   // ── School ──────────────────────────────────────────────────────────────────
-  SCHOOL_DROPOUT: "School_Dropout",
-  TUITION:        "Tuition",
-  MONITOR:        "Monitor",
+  SCHOOL_DROPOUT: tagValues.school_dropout,
+  TUITION: tagValues.tuition,
+  MONITOR: tagValues.monitor,
 
   // ── Exam Prep ───────────────────────────────────────────────────────────────
-  COACHING:       "Coaching",
+  COACHING: tagValues.coaching,
 
   // ── Clubs ───────────────────────────────────────────────────────────────────
-  CLUB_PREFIX:    "Club_",
+  CLUB_PREFIX: tagValues.club_prefix,
 
   // ── Social cohorts ──────────────────────────────────────────────────────────
-  CURRENT_COHORT: "Current_Cohort",
+  CURRENT_COHORT: tagValues.current_cohort,
 
   // ── Academic reputation (granted by actions/engine) ──────────────────────
-  TOPPER:         "Topper",
-  SPORTSPERSON:   "Sportsperson",
+  TOPPER: tagValues.topper,
+  SPORTSPERSON: tagValues.sportsperson,
 
   // ── Life stage flags ────────────────────────────────────────────────────────
-  PREMIER_GRADUATE: "Premier Graduate",
-  MID_TIER_GRADUATE: "Mid-Tier Graduate",
+  PREMIER_GRADUATE: tagValues.premier_graduate,
+  MID_TIER_GRADUATE: tagValues.mid_tier_graduate,
+  RESULT_PENDING: tagValues.result_pending,
+  DROP_YEAR: tagValues.drop_year,
+  DETAINED_PREFIX: tagValues.detained_prefix,
+  EXPELLED: tagValues.expelled,
+  OFFER_ELITE: tagValues.offer_elite,
+  OFFER_IT_GRIND: tagValues.offer_it_grind,
+  OFFER_GOVT_PREP: tagValues.offer_govt_prep,
 } as const;
 
 export type TagKey = keyof typeof TAGS;
@@ -38,9 +39,17 @@ export function hasClubTag(tags: string[]): boolean {
   return tags.some((t) => t.startsWith(TAGS.CLUB_PREFIX));
 }
 
+/** Display label for an NPC: prefers `Title_*` tag (e.g. "Math Teacher", "Principal") over generic role. */
+export function getNpcRoleLabel(npc: { role: string; tags?: string[] | null }): string {
+  const titleTag = (npc.tags ?? []).find((t) => t.startsWith("Title_"));
+  if (titleTag) {
+    return titleTag.slice("Title_".length).replaceAll("_", " ");
+  }
+  return npc.role.replaceAll("_", " ");
+}
+
 /** Minimum age to show marital status on the self page. */
 export const MIN_MARITAL_AGE = 18;
 
-/** Mirror of SelfyAPI/constants.py exam/university tags. */
-export const RESULT_PENDING_TAG = "Result_Pending";
-export const DROP_YEAR_TAG = "Drop_Year";
+export const RESULT_PENDING_TAG = TAGS.RESULT_PENDING;
+export const DROP_YEAR_TAG = TAGS.DROP_YEAR;

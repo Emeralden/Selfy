@@ -1,10 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AxiosError } from "axios";
+import { usePopupStore } from "@/app/store/usePopupStore";
+import { syncOutcomeToCache } from "@/lib/querySync";
 import Header from "../components/Header";
+import PhaseHeader from "../components/PhaseHeader";
+import ErrorState from "../components/ErrorState";
+import { CoreActionGrid } from "../components/ActionCard";
 import { useCharacterStore } from "../store/useCharacterStore";
+import type { PhaseAction } from "@/lib/useActionHandler";
 import { apiClient } from "@/lib/apiClient";
+
+type GatedAssetHub = PhaseAction & { simKey: string };
+
+const WEALTH_ASSET_HUBS: GatedAssetHub[] = [
+  { id: "market", simKey: "market", label: "Stock Market", description: "", emoji: "📈", theme: "sky", route: "/lifestyle/market", action_type: "static", yearly_limit: 99 },
+  { id: "real_estate", simKey: "real_estate", label: "Real Estate", description: "", emoji: "🏘️", theme: "indigo", route: "/lifestyle/real-estate", action_type: "static", yearly_limit: 99 },
+  { id: "garage", simKey: "garage", label: "Garage", description: "", emoji: "🏎️", theme: "red", route: "/lifestyle/garage", action_type: "static", yearly_limit: 99 },
+  { id: "bazaar", simKey: "bazaar", label: "Bazaar", description: "", emoji: "🛒", theme: "joy", route: "/lifestyle/bazaar", action_type: "static", yearly_limit: 99 },
+  { id: "jewelry", simKey: "jewelry", label: "Jewelry", description: "", emoji: "💎", theme: "teal", route: "/lifestyle/jewelry", action_type: "static", yearly_limit: 99 },
+];
 
 type Investment = {
   id: string;
@@ -46,6 +64,10 @@ type Character = {
   investments?: Investment[];
   assets?: Asset[];
   debts?: Debt[];
+  capabilities?: {
+    can_open_office?: boolean;
+    mounted_sims?: string[];
+  };
 };
 
 type AuthUser = {
@@ -76,6 +98,9 @@ type DropdownCardProps = {
   items: DropdownItem[];
   emptyText: string;
   defaultOpen?: boolean;
+  actionLabel?: string;
+  onAction?: (id: string) => void;
+  actionPending?: boolean;
 };
 
 const formatCurrency = (amount: number) =>
@@ -99,6 +124,9 @@ function DropdownCard({
   items,
   emptyText,
   defaultOpen = false,
+  actionLabel,
+  onAction,
+  actionPending = false,
 }: DropdownCardProps) {
   return (
     <details
@@ -145,9 +173,21 @@ function DropdownCard({
                     {item.detail ? ` - ${item.detail}` : ""}
                   </p>
                 </div>
-                <p className="shrink-0 text-sm font-black text-slate-900">
-                  {formatCurrency(item.value)}
-                </p>
+                <div className="flex shrink-0 items-center gap-2">
+                  <p className="text-sm font-black text-slate-900">
+                    {formatCurrency(item.value)}
+                  </p>
+                  {actionLabel && onAction && (
+                    <button
+                      type="button"
+                      disabled={actionPending}
+                      onClick={() => onAction(item.id)}
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-black text-slate-700 shadow-xs transition hover:bg-slate-100 active:scale-95 disabled:opacity-50"
+                    >
+                      {actionLabel}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -162,16 +202,49 @@ function DropdownCard({
 }
 
 export default function FinancesPage() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const charId = useCharacterStore((s) => s.charId);
   const authUser = queryClient.getQueryData<AuthUser>(["authMe"]);
-  const activeCharId = charId ?? authUser?.active_character_id ?? "";
+  const activeCharId = charId || authUser?.active_character_id || "";
+  const showPopup = usePopupStore((s) => s.showPopup);
 
-  const { data: character, isLoading } = useQuery<Character>({
+  const financeTxMutation = useMutation<any, Error, { path: string }>({
+    mutationFn: async ({ path }) => (await apiClient.post(path)).data,
+    onSuccess: (data) => {
+      syncOutcomeToCache(queryClient, activeCharId, data);
+      queryClient.invalidateQueries({ queryKey: ["character", activeCharId] });
+      queryClient.invalidateQueries({ queryKey: ["net-worth", activeCharId] });
+      if (data?.title || data?.body) {
+        showPopup(data.body ?? "", data.title ?? "Updated", data.icon ?? "payments");
+      }
+    },
+    onError: (err) => {
+      const detail = (err as AxiosError<{ detail?: string }>).response?.data?.detail;
+      showPopup(detail ?? "Could not complete transaction.", "Hold up", "error");
+    },
+  });
+
+  const { data: character, isLoading, isError, refetch } = useQuery<Character>({
     queryKey: ["character", activeCharId],
     queryFn: async () => (await apiClient.get(`/character/${activeCharId}`)).data,
     enabled: !!activeCharId,
   });
+
+  const { data: canonicalNetWorth } = useQuery<{ net_worth: number }>({
+    queryKey: ["net-worth", activeCharId],
+    queryFn: async () => (await apiClient.get(`/character/${activeCharId}/net-worth`)).data,
+    enabled: !!activeCharId,
+  });
+
+  if (isError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Couldn't load your finances." onRetry={() => refetch()} />
+      </div>
+    );
+  }
 
   if (isLoading || !character) {
     return (
@@ -187,11 +260,21 @@ export default function FinancesPage() {
 
   const cash = character.cash ?? 0;
   const income = character.salary ?? character.monthly_income ?? character.income ?? 0;
-  const expenses = character.monthly_expenses ?? character.expenses ?? 0;
+
+  // Single source of truth: engine-projected v3 entities & liquidation values (zero client-side flag merging).
+  const empireItems: DropdownItem[] = ((character as any).enterprises ?? []).map((e: any) => ({
+    id: e.id,
+    name: `${e.emoji} ${e.name}`,
+    meta: e.meta,
+    value: Number(e.liquidation_value ?? 0),
+  }));
+
   const investmentTotal = investments.reduce((sum, item) => sum + item.current_value, 0);
   const assetTotal = assets.reduce((sum, item) => sum + item.current_value, 0);
+  const businessValue = empireItems.reduce((sum, i) => sum + i.value, 0);
   const debtTotal = debts.reduce((sum, item) => sum + item.remaining_balance, 0);
-  const netWorth = cash + investmentTotal + assetTotal - debtTotal;
+  const fallbackNetWorth = cash + investmentTotal + assetTotal + businessValue - debtTotal;
+  const netWorth = canonicalNetWorth?.net_worth ?? fallbackNetWorth;
 
   const heroMetrics: HeroMetric[] = [
     {
@@ -203,17 +286,17 @@ export default function FinancesPage() {
     },
     {
       label: "Income",
-      value: income ? formatCurrency(income) : "Not tracked",
+      value: income ? formatCurrency(income) : "Unemployed",
       icon: "payment_arrow_down",
       tone: "#00D0FF",
       note: "Annual",
     },
     {
-      label: "Expenses",
-      value: expenses ? formatCurrency(expenses) : "Not tracked",
+      label: "Debt",
+      value: formatCurrency(debtTotal),
       icon: "receipt_long",
       tone: "#FF9500",
-      note: "monthly",
+      note: `${debts.length} active`,
     },
     {
       label: "Investments",
@@ -230,15 +313,15 @@ export default function FinancesPage() {
       note: `${assets.length} owned`,
     },
     {
-      label: "Debt",
-      value: formatCurrency(debtTotal),
-      icon: "credit_card",
-      tone: "#FF2A55",
-      note: "",
+      label: "Businesses",
+      value: formatCurrency(businessValue),
+      icon: "storefront",
+      tone: "#F59E0B",
+      note: empireItems.length ? `${empireItems.length} active` : "None",
     },
   ];
 
-  const investmentItems = investments.map((investment) => ({
+  const investmentItems: DropdownItem[] = investments.map((investment) => ({
     id: investment.id,
     name: investment.name,
     meta: titleCase(investment.type),
@@ -246,7 +329,7 @@ export default function FinancesPage() {
     detail: `bought at ${formatCurrency(investment.purchase_price)}`,
   }));
 
-  const assetItems = assets.map((asset) => ({
+  const assetItems: DropdownItem[] = assets.map((asset) => ({
     id: asset.id,
     name: asset.name,
     meta: titleCase(asset.type),
@@ -261,32 +344,22 @@ export default function FinancesPage() {
     detail: `principal ${formatCurrency(debt.principal)}`,
   }));
 
+  const inPrison = character.stage === "Prison";
+  const age = Number(character.age ?? 0);
+  const mountedSims = character.capabilities?.mounted_sims;
+  const assetHubs = inPrison
+    ? []
+    : WEALTH_ASSET_HUBS.filter((h) => {
+        if (h.simKey === "bazaar") return age >= 10;
+        return mountedSims ? mountedSims.includes(h.simKey) : age >= 18;
+      });
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#F8FAF7]">
       <Header />
 
       <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 space-y-5 overflow-y-auto px-5 py-5">
-        <header className="relative overflow-hidden rounded-3xl border border-white/50 bg-white/75 px-5 py-3 shadow-sm backdrop-blur-xl">
-          <div className="absolute inset-0 bg-linear-to-br from-emerald-50/80 via-transparent to-amber-50/70" />
-          <div className="relative flex items-center justify-center">
-            <Link href="/" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-500/15 bg-emerald-500/10 shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
-            </Link>
-
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Finances</h1>
-
-            <div className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-500/15 bg-emerald-500/10 shadow-inner">
-              <span className="material-symbols-outlined text-lg text-emerald-600">
-                account_balance_wallet
-              </span>
-            </div>
-          </div>
-        </header>
+        <PhaseHeader title="Finances & Assets" icon="account_balance_wallet" accentColor="#059669" />
 
         <section className="relative overflow-hidden rounded-[2rem] bg-[#065F46] p-5 text-white shadow-[0_24px_60px_-28px_rgba(6,95,70,0.6)]">
           <div className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-emerald-300/30 blur-3xl" />
@@ -332,7 +405,21 @@ export default function FinancesPage() {
           </div>
         </section>
 
+        {assetHubs.length > 0 && (
+          <section className="space-y-2.5">
+            <h2 className="px-1 text-[10px] font-black uppercase tracking-widest text-slate-400">
+              Wealth, Property &amp; Shopping
+            </h2>
+            <CoreActionGrid
+              actions={assetHubs}
+              onSelect={(action) => action.route && router.push(action.route)}
+              idPrefix="finances-hub"
+            />
+          </section>
+        )}
+
         {/* ── Career & Salary ── */}
+        {(character.capabilities?.can_open_office ?? (Number(character.age ?? 0) >= 18 && character.stage !== "Prison")) && (
         <section className="flex items-center justify-between gap-3 rounded-3xl border border-white/60 bg-white/80 px-4 py-4 shadow-sm backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-3.5">
             <div
@@ -355,9 +442,10 @@ export default function FinancesPage() {
             href="/office"
             className="shrink-0 rounded-2xl bg-sky-50 px-3.5 py-2 text-xs font-black text-sky-700 transition hover:bg-sky-100 active:scale-95"
           >
-            /office ↗
+            Office ↗
           </Link>
         </section>
+        )}
 
         <section className="space-y-3 pb-6">
           <DropdownCard
@@ -368,6 +456,11 @@ export default function FinancesPage() {
             items={investmentItems}
             emptyText="No investments yet."
             defaultOpen={investmentItems.length > 0}
+            actionLabel={character.stage !== "Prison" ? "Sell" : undefined}
+            onAction={(id) =>
+              financeTxMutation.mutate({ path: `/finance/${activeCharId}/investments/${id}/sell` })
+            }
+            actionPending={financeTxMutation.isPending}
           />
 
           <DropdownCard
@@ -377,15 +470,20 @@ export default function FinancesPage() {
             tone="#0F766E"
             items={assetItems}
             emptyText="No owned assets yet."
+            actionLabel={character.stage !== "Prison" ? "Sell" : undefined}
+            onAction={(id) =>
+              financeTxMutation.mutate({ path: `/finance/${activeCharId}/assets/${id}/sell` })
+            }
+            actionPending={financeTxMutation.isPending}
           />
 
           <DropdownCard
             title="Businesses"
             icon="storefront"
-            total={0}
+            total={businessValue}
             tone="#D97706"
-            items={[]}
-            emptyText="Businesses are not tracked yet."
+            items={empireItems}
+            emptyText="No active business or empire yet."
           />
 
           <DropdownCard
@@ -395,6 +493,9 @@ export default function FinancesPage() {
             tone="#E11D48"
             items={debtItems}
             emptyText="No debts."
+            actionLabel={character.stage !== "Prison" ? "Repay" : undefined}
+            onAction={(id) => financeTxMutation.mutate({ path: `/finance/${activeCharId}/debts/${id}/repay` })}
+            actionPending={financeTxMutation.isPending}
           />
         </section>
       </main>

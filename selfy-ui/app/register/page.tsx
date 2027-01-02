@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { z } from "zod";
 import { apiClient } from "@/lib/apiClient";
+import FieldWrapper from "@/app/components/FieldWrapper";
 
 
 const registerSchema = z
@@ -25,28 +26,6 @@ const registerSchema = z
   });
 
 type RegisterFormValues = z.infer<typeof registerSchema>;
-
-function FieldWrapper({
-  label,
-  error,
-  children,
-}: {
-  label: string;
-  error?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-[11px] font-black uppercase tracking-widest text-on-surface-variant">
-        {label}
-      </label>
-      {children}
-      {error && (
-        <span className="text-[10px] font-bold text-appeal">{error}</span>
-      )}
-    </div>
-  );
-}
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -80,8 +59,8 @@ export default function RegisterPage() {
         new URLSearchParams({ username: data.username, password: data.password }),
         { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
       );
-
-      router.push("/");
+      localStorage.removeItem("selfy-character");
+      window.location.href = "/";
     } catch (e: unknown) {
       const detail = (e as any)?.response?.data?.detail;
       setSubmitError(detail ?? (e instanceof Error ? e.message : "Something went wrong."));
@@ -120,7 +99,7 @@ export default function RegisterPage() {
             Identity
           </span>
         </div>
-        <FieldWrapper label="Username" error={errors.username?.message}>
+        <FieldWrapper label="Username" htmlFor="username" error={errors.username?.message}>
           <div className="relative">
             <input
               id="username"
@@ -144,7 +123,7 @@ export default function RegisterPage() {
             Security
           </span>
         </div>
-        <FieldWrapper label="Password" error={errors.password?.message}>
+        <FieldWrapper label="Password" htmlFor="password" error={errors.password?.message}>
           <div className="relative">
             <input
               id="password"
@@ -156,10 +135,11 @@ export default function RegisterPage() {
             />
             <button
               type="button"
+              aria-label={showPass ? "Hide password" : "Show password"}
               onClick={() => setShowPass((v) => !v)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50 hover:text-on-surface-variant"
             >
-              <span className="material-symbols-outlined text-[20px]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
                 {showPass ? "visibility_off" : "visibility"}
               </span>
             </button>
@@ -167,6 +147,7 @@ export default function RegisterPage() {
         </FieldWrapper>
         <FieldWrapper
           label="Confirm Password"
+          htmlFor="confirm-password"
           error={errors.confirm_password?.message}
         >
           <div className="relative">
@@ -180,10 +161,11 @@ export default function RegisterPage() {
             />
             <button
               type="button"
+              aria-label={showConfirm ? "Hide confirm password" : "Show confirm password"}
               onClick={() => setShowConfirm((v) => !v)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50 hover:text-on-surface-variant"
             >
-              <span className="material-symbols-outlined text-[20px]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[20px]">
                 {showConfirm ? "visibility_off" : "visibility"}
               </span>
             </button>

@@ -5,8 +5,6 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCharacterStore } from "../store/useCharacterStore";
 import { apiClient } from "@/lib/apiClient";
-import Header from "../components/Header";
-import Link from "next/link";
 
 const API_URL = (apiClient.defaults.baseURL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -83,6 +81,7 @@ export default function AvatarBuilder() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadChar() {
@@ -142,13 +141,16 @@ export default function AvatarBuilder() {
   const handleSave = async () => {
     if (!CHAR_ID) return;
     setSaving(true);
+    setSaveError(null);
     try {
       const url = generateUrl(avatarParams);
       await apiClient.patch(`/character/${CHAR_ID}/avatar`, { avatar_url: url });
       queryClient.invalidateQueries({ queryKey: ['character', CHAR_ID] });
       router.push("/");
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      const detail = err?.response?.data?.detail;
+      setSaveError(detail ? String(detail) : "Couldn't save your avatar — please try again.");
       setSaving(false);
     }
   };
@@ -164,11 +166,17 @@ export default function AvatarBuilder() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-surface">
       <div className="flex items-center justify-between p-4 border-b border-outline-variant bg-white">
-        <button onClick={() => router.push("/")} className="p-2 rounded-full hover:bg-slate-100 transition-colors">
-          <span className="material-symbols-outlined">close</span>
+        <button
+          type="button"
+          aria-label="Close avatar builder"
+          onClick={() => router.push("/")}
+          className="p-2 rounded-full hover:bg-slate-100 transition-colors"
+        >
+          <span aria-hidden="true" className="material-symbols-outlined">close</span>
         </button>
         <h1 className="text-lg font-black text-on-surface">Style Avatar</h1>
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
           className="rounded-full bg-primary px-4 py-1.5 text-sm font-bold text-white shadow-md active:scale-95 disabled:opacity-50"
@@ -176,6 +184,12 @@ export default function AvatarBuilder() {
           {saving ? 'Saving...' : 'Save'}
         </button>
       </div>
+
+      {saveError && (
+        <div role="alert" className="border-b border-appeal/20 bg-appeal/10 px-4 py-2.5 text-center text-xs font-bold text-appeal">
+          {saveError}
+        </div>
+      )}
 
       <div className="flex flex-col items-center justify-center p-8 bg-slate-50">
         <div className="relative h-48 w-48 rounded-full bg-white shadow-xl flex items-center justify-center border-4 border-primary/20 overflow-hidden">
@@ -188,7 +202,7 @@ export default function AvatarBuilder() {
         </div>
       </div>
 
-      <div className="flex overflow-x-auto border-y border-outline-variant bg-white px-2 py-3 no-scrollbar shrink-0">
+      <div className="flex overflow-x-auto border-y border-outline-variant bg-white px-2 py-3 hide-scrollbar shrink-0">
         <div className="flex gap-2">
           {CATEGORIES.map((cat) => (
             <button
@@ -212,6 +226,9 @@ export default function AvatarBuilder() {
             OPTIONS[activeCategory as keyof typeof OPTIONS].map((hex) => (
               <button
                 key={hex}
+                type="button"
+                aria-label={`Select color #${hex}`}
+                aria-pressed={avatarParams[activeCategory] === hex}
                 onClick={() => setAvatarParams({ ...avatarParams, [activeCategory]: hex })}
                 className={`relative flex h-16 w-full items-center justify-center rounded-2xl border-2 transition-all active:scale-95 ${
                   avatarParams[activeCategory] === hex ? 'border-primary shadow-lg scale-105' : 'border-transparent shadow-sm'
@@ -219,7 +236,7 @@ export default function AvatarBuilder() {
                 style={{ backgroundColor: `#${hex}` }}
               >
                 {avatarParams[activeCategory] === hex && (
-                  <span className="material-symbols-outlined text-white drop-shadow-md">check_circle</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-white drop-shadow-md">check_circle</span>
                 )}
               </button>
             ))

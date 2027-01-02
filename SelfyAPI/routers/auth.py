@@ -35,7 +35,7 @@ def log_in(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], session: 
     if not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect username or password")
         
-    access_token  = create_access_token(data={"sub": user.username})
+    access_token  = create_access_token(data={"sub": user.username, "uid": str(user.id)})
     refresh_token = create_refresh_token(data={"sub": user.username})
 
     response.set_cookie(
@@ -59,7 +59,7 @@ def log_in(form_data: Annotated[OAuth2PasswordRequestForm, Depends()], session: 
     return {"message": "Logged in securely!"}
 
 @router.get("/me")
-async def get_me(user: UserDep):
+def get_me(user: UserDep):
     return {
         "username": user.username,
         "active_character_id": str(user.active_character_id) if user.active_character_id else None,
@@ -78,12 +78,15 @@ def refresh(request: Request, response: Response, session: SessionDep):
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
 
+    if payload.get("type") != "refresh":
+        raise HTTPException(status_code=401, detail="Invalid token type")
+
     username = payload.get("sub")
     user = session.exec(select(User).where(User.username == username)).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
 
-    new_access_token = create_access_token(data={"sub": user.username})
+    new_access_token = create_access_token(data={"sub": user.username, "uid": str(user.id)})
     response.set_cookie(
         key="access_token",
         value=f"Bearer {new_access_token}",
@@ -94,3 +97,10 @@ def refresh(request: Request, response: Response, session: SessionDep):
     )
 
     return {"message": "Access token refreshed!"}
+
+
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(key="access_token", httponly=True, secure=True, samesite="none")
+    response.delete_cookie(key="refresh_token", httponly=True, secure=True, samesite="none")
+    return {"message": "Logged out!"}

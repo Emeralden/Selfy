@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 import Header from "../../components/Header";
+import PhaseHeader from "../../components/PhaseHeader";
 
 const PRIMARY = "#334155"; // Slate-700 for a tombstone/cemetery vibe
 
@@ -19,31 +20,7 @@ export default function CemeteryPage() {
 
       <main className="hide-scrollbar mx-auto w-full max-w-2xl flex-1 overflow-y-auto px-5 py-5 space-y-5">
         {/* ── Page header ── */}
-        <header className="relative overflow-hidden rounded-3xl border border-slate-200 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
-          <div className="absolute inset-0 bg-linear-to-br from-slate-100/40 via-transparent to-slate-200/40" />
-          <div className="relative flex items-center justify-center">
-            <Link href="/user" className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl shadow-inner transition-all duration-150 hover:opacity-80 active:scale-95"
-                style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-              >
-                <span className="material-symbols-outlined text-slate-600">arrow_back</span>
-              </button>
-            </Link>
-
-            <h1 className="text-2xl font-black tracking-tight text-slate-800/95">Cemetery</h1>
-
-            <div
-              className="absolute right-0 flex h-11 w-11 items-center justify-center rounded-2xl shadow-inner"
-              style={{ background: `${PRIMARY}14`, border: `1px solid ${PRIMARY}25` }}
-            >
-              <span className="material-symbols-outlined text-lg" style={{ color: PRIMARY }}>
-                deceased
-              </span>
-            </div>
-          </div>
-        </header>
+        <PhaseHeader title="Cemetery" icon="deceased" backHref="/user" accentColor={PRIMARY} />
 
         {/* ── Loading ── */}
         {isLoading && (
@@ -69,13 +46,11 @@ export default function CemeteryPage() {
                 Your characters who pass away will be remembered here.
               </p>
             </div>
-            <Link href="/user">
-              <button
-                type="button"
-                className="rounded-2xl px-5 py-2.5 text-[13px] font-black text-white transition-all active:scale-95 bg-slate-700"
-              >
-                Back to Profile
-              </button>
+            <Link
+              href="/user"
+              className="rounded-2xl px-5 py-2.5 text-[13px] font-black text-white transition-all active:scale-95 bg-slate-700"
+            >
+              Back to Profile
             </Link>
           </div>
         )}
@@ -93,8 +68,8 @@ export default function CemeteryPage() {
                         <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl border border-slate-100 bg-slate-50">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img 
-                            src={char.avatar_url} 
-                            alt="Avatar" 
+                            src={resolveAvatarUrl(char.avatar_url)} 
+                            alt={`${char.first_name} ${char.last_name}`} 
                             className="h-full w-full object-cover scale-[1.3] translate-y-2"
                           />
                         </div>

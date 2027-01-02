@@ -40,6 +40,7 @@ interface PopupState {
 
   queue: QueuedScenario[];
   enqueueScenarios: (scenarios: QueuedScenario[]) => void;
+  resolveWithScenarios: (scenarios: QueuedScenario[]) => void;
   clearPopup: () => void;
 }
 
@@ -102,14 +103,31 @@ export const usePopupStore = create<PopupState>((set, get) => ({
       const [first, ...rest] = valid;
       set({ ..._toActive(first), queue: rest });
     } else {
-      // Avoid duplicating an identical active blocking prompt on rehydration
-      const filtered = valid.filter(
-        (s) => (s.event_id ?? s.id) !== current.eventId || !current.blocking
-      );
+      // Avoid duplicating an identical active or already-queued blocking prompt on rehydration
+      const queuedIds = new Set(current.queue.map((q) => q.event_id ?? q.id).filter(Boolean));
+      const filtered = valid.filter((s) => {
+        const sid = s.event_id ?? s.id;
+        if (current.blocking && sid && sid === current.eventId) return false;
+        if (sid && queuedIds.has(sid)) return false;
+        return true;
+      });
       if (filtered.length > 0) {
         set((state) => ({ queue: [...state.queue, ...filtered] }));
       }
     }
+  },
+
+  resolveWithScenarios: (scenarios) => {
+    const valid = (scenarios || []).filter((s) => Boolean(s?.text_base || s?.text || s?.title));
+    if (valid.length === 0) {
+      get().clearPopup();
+      return;
+    }
+    const [first, ...rest] = valid;
+    set((state) => ({
+      ..._toActive(first),
+      queue: [...rest, ...state.queue],
+    }));
   },
 
   clearPopup: () => {

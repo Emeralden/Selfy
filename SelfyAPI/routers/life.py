@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 import uuid
 from typing import Any, Dict, List
 
@@ -10,13 +9,18 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, SessionDep, UserDep
-from SelfyAPI.models.character import Character, CharacterCreate, Gender
+from SelfyAPI.dependencies import LockedOwnedCharDep, SessionDep, UnblockedAliveOwnedCharDep, UserDep
+from SelfyAPI.models.character import Character, CharacterCreate
+from SelfyAPI.models.enums import Gender, Stage
 from SelfyAPI.models.event import LifeEvent
-from SelfyAPI.models.npc import NPC, NPCRole
 from SelfyAPI.schemas.character import CharacterRead
-from SelfyAPI.services.director import embed_and_save
-from SelfyAPI.services.engine_bridge import apply_outcome, build_context
+from SelfyAPI.services.engine_bridge import (
+    build_context,
+    commit_engine_result,
+    load_world_state,
+    project_character_read,
+    sync_char_headers,
+)
 from SelfyAPI.services.naming import generate_name_async, get_states as svc_get_states
 
 router = APIRouter(prefix="/life")
@@ -51,82 +55,61 @@ async def generate_name_route(gender: str, country: str, state: str):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.post("/birth", response_model=Character)
+@router.post("/birth", response_model=CharacterRead)
 async def birth_character(
     char_in: CharacterCreate,
     session: SessionDep,
     user: UserDep,
-    bg_tasks: BackgroundTasks,
 ):
-    spawn_cfg = selfy_engine.get_raw_rules("npc_spawn.yaml").get("parent", {"min_age": 20, "max_age": 35})
-    p_lo, p_hi = int(spawn_cfg.get("min_age", 20)), int(spawn_cfg.get("max_age", 35))
+    char_uuid = uuid.uuid4()
+    try:
+        ws, first_mem = selfy_engine.birth_character_state(
+            char_id=str(char_uuid),
+            first_name=char_in.first_name,
+            last_name=char_in.last_name,
+            gender=char_in.gender.value,
+            country=char_in.country,
+            state_name=char_in.state,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid country or state: {exc}")
 
-    new_char = Character(**char_in.model_dump())
-    new_char.user_id = user.id
-    family_name = new_char.last_name
-
-    dad_first, _ = selfy_engine.generate_name("Male", new_char.country, new_char.state)
-    mom_first, _ = selfy_engine.generate_name("Female", new_char.country, new_char.state)
-
-    dad = NPC(
-        first_name=dad_first, last_name=family_name,
-        age=random.randint(p_lo, p_hi), gender=Gender.MALE,
-        role=NPCRole.FATHER, char_id=new_char.id, is_significant=True,
+    new_char = Character(
+        id=char_uuid,
+        user_id=user.id,
+        first_name=ws.char.first_name,
+        last_name=ws.char.last_name,
+        gender=Gender(ws.char.gender),
+        country=ws.char.country,
+        state=ws.char.state,
+        age=ws.char.age,
+        stage=Stage(ws.char.stage),
+        alive=ws.char.alive,
+        cash=ws.char.cash,
+        job_title=ws.char.job_title,
+        avatar_url=ws.char.avatar_url,
     )
-    mom = NPC(
-        first_name=mom_first, last_name=family_name,
-        age=random.randint(p_lo, p_hi), gender=Gender.FEMALE,
-        role=NPCRole.MOTHER, char_id=new_char.id, is_significant=True,
-    )
-
-    session.add(new_char)
-    session.commit()
-    session.refresh(new_char)
-
-    # Generate family avatars in-process with matched skin tone
-    char_av = selfy_engine.generate_avatar({
-        "first_name": new_char.first_name, "id": str(new_char.id),
-        "age": new_char.age, "gender": new_char.gender.value, "state": new_char.state,
-    })
-    new_char.avatar_url = char_av.get("avatar_url")
-    skin = char_av.get("skin_color")
-
-    dad.avatar_url = selfy_engine.generate_avatar({
-        "first_name": dad.first_name, "id": str(dad.id),
-        "age": dad.age, "gender": "Male", "state": new_char.state, "skin_color": skin,
-    }).get("avatar_url")
-    mom.avatar_url = selfy_engine.generate_avatar({
-        "first_name": mom.first_name, "id": str(mom.id),
-        "age": mom.age, "gender": "Female", "state": new_char.state, "skin_color": skin,
-    }).get("avatar_url")
-
-    first_memory = LifeEvent(
-        char_id=new_char.id,
-        age=0,
-        text=f"I was born as a {new_char.gender.value}. My name is {new_char.first_name} {new_char.last_name}.",
-    )
+    sync_char_headers(new_char, ws)
+    first_memory = LifeEvent(char_id=new_char.id, age=0, text=first_mem)
     user.active_character_id = new_char.id
 
-    session.add_all([new_char, dad, mom, first_memory, user])
+    session.add_all([new_char, first_memory, user])
     session.commit()
-    session.refresh(new_char)
-    bg_tasks.add_task(embed_and_save, first_memory.id)
-    return new_char
+    return project_character_read(ws, user_id=user.id)
 
 
 @router.patch("/{char_id}/age_up", response_model=AgeUpResponse)
 async def age_up(
-    char: AliveOwnedCharDep,
+    char: UnblockedAliveOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
     """Run one deterministic, sequential year transition via in-process selfy_engine."""
     ctx = build_context(char, session)
-    outcome = selfy_engine.tick_age_up(ctx)
-    res = await apply_outcome(outcome, char, session, bg_tasks)
-    _ = (char.investments, char.assets, char.debts)
+    result = selfy_engine.tick_age_up(ctx)
+    res = await commit_engine_result(result, char, session, bg_tasks)
     return AgeUpResponse(
-        character=char,
+        character=res["character"],
         scenarios=res.get("scenarios", []),
         new_events=res.get("new_events", []),
     )
@@ -135,22 +118,82 @@ async def age_up(
 @router.post("/{char_id}/prompt-choice")
 async def resolve_prompt_choice(
     body: PromptChoiceBody,
-    char: AliveOwnedCharDep,
+    char: LockedOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
     """Unified choice resolver for ALL interactive YAML prompts (scripted, ambient, marriage, result day)."""
-    pending = (char.game_state or {}).get("pending_prompt") or {}
-    npc_id_str = body.npc_id or pending.get("npc_id")
-    target_npc = None
-    if npc_id_str:
-        try:
-            cand = session.get(NPC, uuid.UUID(str(npc_id_str)))
-            if cand and cand.char_id == char.id:
-                target_npc = cand
-        except ValueError:
-            target_npc = None
+    ws = load_world_state(char, session)
+    pending = ws.pending_prompt
+    pending_npc_id = pending.npc_id if pending is not None else None
+    if body.npc_id and body.npc_id != pending_npc_id:
+        raise HTTPException(status_code=400, detail="A prompt's NPC target cannot be changed.")
 
-    ctx = build_context(char, session, npc=target_npc)
-    outcome = selfy_engine.resolve_any_prompt(ctx, body.event_id, body.choice_id)
-    return await apply_outcome(outcome, char, session, bg_tasks, npc=target_npc)
+    if pending_npc_id:
+        try:
+            uuid.UUID(str(pending_npc_id))
+        except ValueError:
+            raise HTTPException(status_code=409, detail="The prompt's NPC target is invalid.")
+        if not any(n.id == str(pending_npc_id) for n in ws.npcs):
+            raise HTTPException(status_code=409, detail="The prompt's NPC target is no longer available.")
+
+    ctx = build_context(char, session, npc_id=pending_npc_id)
+    result = selfy_engine.resolve_any_prompt(ctx, body.event_id, body.choice_id)
+    return await commit_engine_result(result, char, session, bg_tasks)
+
+
+class ContinueAsChildBody(BaseModel):
+    child_npc_id: str
+    early: bool = False
+
+
+@router.post("/{char_id}/continue-as-child", response_model=CharacterRead)
+async def continue_as_child(
+    body: ContinueAsChildBody,
+    parent: LockedOwnedCharDep,
+    session: SessionDep,
+    user: UserDep,
+):
+    """Generational Dynasty transfer: play as a living Child NPC with pure dual-WorldState conservation."""
+    try:
+        child_uuid = uuid.UUID(body.child_npc_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid child_npc_id.")
+
+    parent_ws = load_world_state(parent, session)
+    will_mode = str(parent_ws.flags.get("will_mode") or "split_equally")
+    if not any(n.id == str(child_uuid) and n.role == "Child" and n.alive for n in parent_ws.npcs):
+        raise HTTPException(status_code=404, detail="Living child NPC not found.")
+
+    try:
+        parent_updated, heir_ws, memory_text = selfy_engine.execute_dynasty_transfer(
+            parent_ws, str(child_uuid), will_mode, early=body.early
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    heir = Character(
+        id=uuid.UUID(heir_ws.char.id),
+        user_id=user.id,
+        first_name=heir_ws.char.first_name,
+        last_name=heir_ws.char.last_name,
+        gender=Gender(heir_ws.char.gender),
+        country=heir_ws.char.country,
+        state=heir_ws.char.state,
+        age=heir_ws.char.age,
+        stage=Stage(heir_ws.char.stage),
+        alive=heir_ws.char.alive,
+        cash=heir_ws.char.cash,
+        job_title=heir_ws.char.job_title,
+        avatar_url=heir_ws.char.avatar_url,
+    )
+    sync_char_headers(parent, parent_updated)
+    sync_char_headers(heir, heir_ws)
+    session.info[f"ws:{parent.id}"] = parent_updated
+    session.info[f"ws:{heir.id}"] = heir_ws
+
+    first_mem = LifeEvent(char_id=heir.id, age=heir.age, text=memory_text)
+    user.active_character_id = heir.id
+    session.add_all([parent, heir, first_mem, user])
+    session.commit()
+    return project_character_read(heir_ws, user_id=user.id)

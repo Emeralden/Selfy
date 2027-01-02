@@ -4,9 +4,9 @@ from fastapi import BackgroundTasks
 from pydantic import BaseModel
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
+from SelfyAPI.dependencies import OwnedCharDep, SessionDep, UnblockedFreeOwnedCharDep
 from SelfyAPI.routers.actions import make_action_router
-from SelfyAPI.services.engine_bridge import apply_outcome, build_context
+from SelfyAPI.services.engine_bridge import build_context, commit_engine_result
 
 router = make_action_router("office", "office")
 
@@ -16,26 +16,26 @@ class JobApplyBody(BaseModel):
 
 
 @router.get("/{char_id}/status")
-async def office_status(char: OwnedCharDep, session: SessionDep):
+def office_status(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_career_status(build_context(char, session))
 
 
 @router.post("/{char_id}/apply")
 async def apply_job(
     body: JobApplyBody,
-    char: AliveOwnedCharDep,
+    char: UnblockedFreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
-    outcome = selfy_engine.apply_job(build_context(char, session), body.job_id)
-    return await apply_outcome(outcome, char, session, bg_tasks)
+    result = selfy_engine.apply_job(build_context(char, session), body.job_id)
+    return await commit_engine_result(result, char, session, bg_tasks)
 
 
 @router.post("/{char_id}/resign")
 async def resign_job(
-    char: AliveOwnedCharDep,
+    char: UnblockedFreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
-    outcome = selfy_engine.resign_job(build_context(char, session))
-    return await apply_outcome(outcome, char, session, bg_tasks)
+    result = selfy_engine.resign_job(build_context(char, session))
+    return await commit_engine_result(result, char, session, bg_tasks)

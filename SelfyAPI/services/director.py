@@ -1,43 +1,55 @@
 import asyncio
-import json
+import logging
 from uuid import UUID
 
-from google.genai import types
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from ..config import settings
-from ..database import engine
-from ..dependencies import SessionDep
 from ..models.event import LifeEvent
-from .llm import client, generate_text
+from .llm import generate_text
 
-embedding_model = settings.selfy_embedding_model
-director_model = settings.selfy_gemini_model
+logger = logging.getLogger(__name__)
+
+_SKIP_EMBED_PREFIXES: tuple[str, ...] = (
+    "I am now ",
+    "Received your annual salary",
+    "Received your pension",
+    "Parents gave you an annual allowance",
+    "Collected ₹",
+    "Paid ₹",
+)
+
+_HIGH_SIGNAL_EMBED_TONES: frozenset[str] = frozenset({
+    "dramatic", "triumphant", "melancholic", "chaotic", "anxious",
+})
+
+_HIGH_SIGNAL_EMBED_KEYWORDS: tuple[str, ...] = (
+    "achievement unlocked", "passed away", "married", "wedding", "divorced", "broke up",
+    "graduated", "graduation", "expelled", "dropped out", "hired", "resigned", "retired",
+    "promoted", "central jail", "prison", "arrested", "fugitive", "convicted", "baby",
+    "grandchild", "sibling", "startup", "bankrupt", "elected", "prime minister",
+    "chief minister", "visa", "emigrated", "jackpot", "nobel", "diagnosed", "critical illness",
+    "born as", "gen ",
+)
 
 
-def _director_prompt(event_trigger: str, age: int, context: str) -> str:
-    return f"""You are the twisted, chaotic Game Director for a life simulator game.
-Your job is to generate a dramatic life scenario and 3/4 actionable choices for the player.
+def should_embed_life_event(text: str, tone: str = "neutral") -> bool:
+    """Return True only for narrative/milestone memories worth highlighting."""
+    clean = (text or "").strip()
+    if len(clean) < 16:
+        return False
+    if clean.startswith(_SKIP_EMBED_PREFIXES):
+        return False
+    if tone in _HIGH_SIGNAL_EMBED_TONES:
+        return True
+    low = clean.lower()
+    return any(kw in low for kw in _HIGH_SIGNAL_EMBED_KEYWORDS)
 
-CURRENT EVENT TRIGGER: {event_trigger}
-PLAYER AGE: {age}
-
-PAST MEMORIES (RAG CONTEXT): {context}
-
-INSTRUCTIONS:
-1. Read the PAST MEMORIES. If they are relevant, use them to create the present scenario!
-   Make the NPCs hold grudges or remember favors.
-2. If the memories are blank or irrelevant, ignore them.
-3. Output EXACTLY 1 short scenario (max 2 sentences) and 3/4 distinct choices.
-4. Format your output strictly as JSON.
-
-Format: {{"scenario": "Your text here...", "choices": ["Choice 1", "Choice 2", "Choice 3", "Choice 4 if needed"]}}"""
 
 def _eulogy_prompt(name: str, age: int, context: str) -> str:
     return f"""You are the epitaph writer at the funeral of {name}, who died at age {age}.
 Write a brutal, honest, yet beautifully poetic 2-paragraph eulogy. Keep it short and concise.
 
-LIFETIME MEMORIES (RAG CONTEXT): {context}
+LIFETIME MEMORIES: {context}
 
 INSTRUCTIONS:
 1. Weave their past memories into the speech. Call out their specific failures and successes.
@@ -45,75 +57,36 @@ INSTRUCTIONS:
 3. Output plain text. NO JSON.
 """
 
-async def embed_memory(text: str) -> list[float]:
-    """Embed a text string using Gemini Embedding 2 and return raw floats."""
-    loop = asyncio.get_running_loop()
-    response = await loop.run_in_executor(
-        None,
-        lambda: client.models.embed_content(
-            model=embedding_model,
-            contents=text,
-        )
-    )
-    return list(response.embeddings[0].values)
 
-
-async def embed_and_save(event_id: UUID) -> None:
-    # 1. Grab text, then immediately release the connection
-    with Session(engine) as session:
-        event = session.get(LifeEvent, event_id)
-        if event is None or event.embedding is not None:
-            return
-        text = event.text
-
-    # 2. Call Gemini — no DB connection held during this await
-    embedding = await embed_memory(text)
-
-    # 3. Write back with a fresh, short-lived session
-    with Session(engine) as session:
-        event = session.get(LifeEvent, event_id)
-        if event is not None:
-            event.embedding = embedding
-            session.add(event)
-            session.commit()
-
-
-async def recall_trauma(char_id: UUID, current_event: str, session: SessionDep) -> str:
-    new_embedding = await embed_memory(current_event)
-
-    results = session.exec(
+def select_milestone_memories(char_id: UUID, session, *, limit: int = 20) -> str:
+    """Select key narrative milestones directly via SQL."""
+    rows = session.exec(
         select(LifeEvent)
         .where(LifeEvent.char_id == char_id)
-        .where(LifeEvent.embedding.is_not(None))
-        .order_by(LifeEvent.embedding.cosine_distance(new_embedding))
-        .limit(3)
+        .order_by(LifeEvent.age, LifeEvent.created_at)
     ).all()
+    if not rows:
+        return ""
+    milestones = [f"Age {e.age}: {e.text}" for e in rows if should_embed_life_event(e.text, "neutral")]
+    if not milestones:
+        milestones = [f"Age {e.age}: {e.text}" for e in rows[-limit:]]
+    elif len(milestones) > limit:
+        half = limit // 2
+        milestones = milestones[:half] + milestones[-(limit - half):]
+    return "\n".join(milestones)
 
-    return "\n".join(event.text for event in results)
+
+async def generate_eulogy_from_context(name: str, age: int, milestones: str) -> str:
+    """Pool-free LLM eulogy generation with strict timeout and graceful fallback."""
+    prompt = _eulogy_prompt(name, age, milestones or "They did literally nothing of note.")
+    try:
+        text = await asyncio.wait_for(generate_text(prompt), timeout=8.0)
+        return (text or "").strip()
+    except Exception as exc:
+        logger.warning("Eulogy generation skipped for %s: %s", name, exc)
+        return ""
 
 
-async def generate_scenario(
-    char_id: UUID,
-    event_trigger: str,
-    age: int,
-    session: SessionDep,
-) -> dict:
-    context = await recall_trauma(char_id, event_trigger, session)
-    prompt = _director_prompt(event_trigger, age, context or "No relevant memories yet.")
-
-    raw = await generate_text(
-        prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-        ),
-    )
-
-    return json.loads(raw)
-
-async def generate_eulogy(char_id: UUID, name: str, age: int, session: SessionDep) -> str:
-    search_query = "greatest achievements, worst mistakes, family trauma, legacy"
-    context = await recall_trauma(char_id, search_query, session)
-    
-    prompt = _eulogy_prompt(name, age, context or "They did literally nothing of note.")
-
-    return await generate_text(prompt)
+async def generate_eulogy(char_id: UUID, name: str, age: int, session) -> str:
+    context = select_milestone_memories(char_id, session, limit=20)
+    return await generate_eulogy_from_context(name, age, context)

@@ -8,11 +8,12 @@ import selfy_engine
 
 from SelfyAPI import database
 from SelfyAPI.config import settings
+from SelfyAPI.services.llm import preload_flavor_cache
 from SelfyAPI.routers import (
     auth,
     character,
     exam_prep,
-    intermediate,
+    finance,
     life,
     lifestyle,
     npc,
@@ -21,8 +22,10 @@ from SelfyAPI.routers import (
     pre_school,
     school,
     university,
+    v3_sims,
 )
 from SelfyAPI.routers import self as self_router
+from SelfyAPI.routers.actions import make_action_router
 
 
 @asynccontextmanager
@@ -34,7 +37,8 @@ async def lifespan(app: FastAPI):
         figma_token=settings.figma_token,
     )
     validated = selfy_engine.validate_all_rules()
-    print(f"selfy_engine ready — validated {len(validated)} YAML rule files.")
+    cached_flavors = preload_flavor_cache()
+    print(f"selfy_engine ready — validated {len(validated)} YAML rule files, preloaded {cached_flavors} cached flavors.")
     yield
 
 
@@ -86,15 +90,18 @@ async def avatar_render(traits: str = "{}"):
 
 
 app.include_router(self_router.router, tags=["Self"])
+app.include_router(finance.router, tags=["Finance"])
 app.include_router(life.router, tags=["Lifecycle"])
 app.include_router(npc.router, tags=["NPC"])
 app.include_router(pre_school.router, tags=["Pre-School"])
 app.include_router(school.router, tags=["School"])
 app.include_router(lifestyle.router, tags=["Lifestyle"])
 app.include_router(exam_prep.router, tags=["Exam-Prep"])
-app.include_router(intermediate.router, tags=["Intermediate"])
+app.include_router(make_action_router("intermediate", "intermediate"), tags=["Intermediate"])
 app.include_router(university.router, tags=["University"])
 app.include_router(office.router, tags=["Office"])
+app.include_router(make_action_router("prison", "prison"), tags=["Prison"])
+app.include_router(v3_sims.router)
 app.include_router(participate.router, tags=["Participate"])
 app.include_router(character.router, tags=["Character"])
 app.include_router(auth.router, tags=["Security"])

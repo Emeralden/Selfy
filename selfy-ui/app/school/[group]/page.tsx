@@ -4,10 +4,12 @@ import Link from "next/link";
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Header from "@/app/components/Header";
+import ErrorState from "@/app/components/ErrorState";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
-import { apiClient } from "@/lib/apiClient";
+import { apiClient, resolveAvatarUrl } from "@/lib/apiClient";
 import { getStageRoute } from "@/lib/stageMeta";
-import { TAGS } from "@/lib/tags";
+import { getNpcRoleLabel, TAGS } from "@/lib/tags";
+import { npcGenderColor, npcGenderTint } from "@/lib/npcPalette";
 
 type Gender = "Male" | "Female" | string;
 
@@ -23,19 +25,12 @@ type NPC = {
   avatar_url?: string | null;
 };
 
-function genderColor(gender: Gender) {
-  return gender === "Female" ? "#FF007F" : "#1D4ED8";
-}
-function genderTint(gender: Gender) {
-  return gender === "Female" ? "rgba(255,0,127,0.10)" : "rgba(29,78,216,0.10)";
-}
-
 function ClassmateCard({ npc, sectionColor, sectionGlow }: {
   npc: NPC;
   sectionColor: string;
   sectionGlow: string;
 }) {
-  const accent   = genderColor(npc.gender);
+  const accent = npcGenderColor(npc.gender);
 
   return (
     <div
@@ -49,13 +44,13 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
       <div
         className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl shadow-inner"
         style={{
-          background: `linear-gradient(180deg, rgba(255,255,255,0.98) 0%, ${genderTint(npc.gender)} 100%)`,
+          background: `linear-gradient(180deg, rgba(255,255,255,0.98) 0%, ${npcGenderTint(npc.gender)} 100%)`,
           border: `1.5px solid ${accent}20`,
           boxShadow: `inset 0 1px 0 rgba(255,255,255,0.9), 0 6px 16px -10px ${accent}`,
         }}
       >
         {npc.avatar_url ? (
-          <img src={npc.avatar_url} alt={npc.first_name} className="h-full w-full object-cover" />
+          <img src={resolveAvatarUrl(npc.avatar_url) ?? ""} alt={npc.first_name} className="h-full w-full object-cover" />
         ) : (
           <span className="material-symbols-outlined text-[32px]" style={{ color: accent }}>account_circle</span>
         )}
@@ -71,9 +66,9 @@ function ClassmateCard({ npc, sectionColor, sectionGlow }: {
             <div className="mt-1 flex items-center gap-2">
               <span
                 className="inline-flex items-center rounded-lg px-2 py-0.5 text-[10px] font-black uppercase tracking-wide"
-                style={{ background: genderTint(npc.gender), color: accent, border: `1px solid ${accent}18` }}
+                style={{ background: npcGenderTint(npc.gender), color: accent, border: `1px solid ${accent}18` }}
               >
-                {npc.role.replaceAll("_", " ")}
+                {getNpcRoleLabel(npc)}
               </span>
               <span className="text-[10px] font-semibold text-slate-400">Age {npc.age}</span>
             </div>
@@ -115,7 +110,7 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
     enabled: !!rawCharId,
   });
 
-  const { data: npcs = [], isLoading: npcsQueryLoading } = useQuery<NPC[]>({
+  const { data: npcs = [], isLoading: npcsQueryLoading, isError: npcsError, refetch: refetchNpcs } = useQuery<NPC[]>({
     queryKey: ["npcs", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}/npcs`)).data,
     enabled: !!rawCharId,
@@ -147,10 +142,20 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
       : "No teachers yet. Age up to school age to meet your teachers! 🎓";
 
   const list = npcs.filter((npc) => {
+    if ((npc as any).alive === false) return false;
     const role = npc.role.toLowerCase();
     if (!isClassmatesGroup) return config.filter.includes(role);
     return config.filter.includes(role) || (npc.tags ?? []).includes(TAGS.CURRENT_COHORT);
   });
+
+  if (npcsError) {
+    return (
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#FAFBFF]">
+        <Header />
+        <ErrorState message="Could not load cohort." onRetry={() => refetchNpcs()} />
+      </div>
+    );
+  }
 
   if (!rawCharId || npcsQueryLoading) {
     return (
@@ -169,13 +174,12 @@ export default function SchoolNpcListPage({ params }: { params: Promise<{ group:
         <header className="relative overflow-hidden rounded-3xl border border-white/40 bg-white/70 px-5 py-3 shadow-sm backdrop-blur-xl">
           <div className="absolute inset-0 bg-linear-to-br from-white/40 via-transparent to-slate-100/40" />
           <div className="relative flex items-center justify-center">
-            <Link href={backHref} className="absolute left-0">
-              <button
-                type="button"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
-              >
-                <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
-              </button>
+            <Link
+              href={backHref}
+              aria-label="Go back"
+              className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-xl border border-primary/10 bg-primary/5 shadow-inner transition-all duration-150 hover:bg-white active:scale-95"
+            >
+              <span className="material-symbols-outlined text-on-surface-variant">arrow_back</span>
             </Link>
 
             <h1 className="text-2xl font-black tracking-tight text-slate-800/95">{headerTitle}</h1>

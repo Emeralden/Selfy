@@ -1,6 +1,9 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        SELFY_ENGINE_COMMIT: ${SELFY_ENGINE_COMMIT:?Set SELFY_ENGINE_COMMIT to a full engine commit SHA}
     ports:
       - "8000:8000"
     environment:

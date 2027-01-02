@@ -1,17 +1,28 @@
 "use client";
-import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { apiClient } from "@/lib/apiClient";
 import { useCharacterStore } from "@/app/store/useCharacterStore";
+import { usePopupStore } from "@/app/store/usePopupStore";
+import ErrorState from "@/app/components/ErrorState";
 
 type LifeEvent = { id: string; age: number; text: string };
+type TombstoneData = {
+  generation: number;
+  badge: { id: string; emoji: string; label: string; quip: string };
+  net_worth: number;
+};
+type ChildNpc = { id: string; first_name: string; last_name: string; age: number; role: string; alive: boolean };
 
 export default function DeathPage() {
-  const router   = useRouter();
-  const charId   = useCharacterStore((s) => s.charId);
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const charId = useCharacterStore((s) => s.charId);
+  const setCharId = useCharacterStore((s) => s.setCharId);
+  const [selectedChildId, setSelectedChildId] = useState<string>("");
 
-  const { data: character, isLoading: isCharLoading } = useQuery<any>({
+  const { data: character, isLoading: isCharLoading, isError: isCharError, refetch: refetchChar } = useQuery<any>({
     queryKey: ["character", charId],
     queryFn: async () => (await apiClient.get(`/character/${charId}`)).data,
     enabled: !!charId,
@@ -23,6 +34,63 @@ export default function DeathPage() {
     enabled: !!charId,
   });
 
+  const { data: tombstone } = useQuery<TombstoneData>({
+    queryKey: ["tombstone", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}/tombstone`)).data,
+    enabled: !!charId,
+  });
+
+  const { data: npcs = [] } = useQuery<ChildNpc[]>({
+    queryKey: ["npcs", charId],
+    queryFn: async () => (await apiClient.get(`/character/${charId}/npcs`)).data,
+    enabled: !!charId,
+  });
+
+  const livingChildren = npcs.filter((n) => n.role === "Child" && n.alive);
+  const activeHeir = livingChildren.find((c) => c.id === selectedChildId) ?? livingChildren[0];
+
+  const continueMutation = useMutation({
+    mutationFn: async (childId: string) =>
+      (await apiClient.post(`/life/${charId}/continue-as-child`, { child_npc_id: childId })).data,
+    onSuccess: (newChar) => {
+      setCharId(newChar.id);
+      queryClient.invalidateQueries({ queryKey: ["authMe"] });
+      queryClient.invalidateQueries({ queryKey: ["character"] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["npcs"] });
+      queryClient.invalidateQueries({ queryKey: ["net-worth"] });
+      router.push("/");
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || "Couldn't continue as child — please try again.";
+      usePopupStore.getState().showPopup(String(detail), "Oops!", "error");
+    },
+  });
+
+  const replaySameLifeMutation = useMutation({
+    mutationFn: async () =>
+      (await apiClient.post("/life/birth", {
+        first_name: character.first_name,
+        last_name: character.last_name,
+        gender: character.gender,
+        country: character.country,
+        state: character.state,
+      })).data,
+    onSuccess: (newChar) => {
+      setCharId(newChar.id);
+      queryClient.invalidateQueries({ queryKey: ["authMe"] });
+      queryClient.invalidateQueries({ queryKey: ["character"] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["npcs"] });
+      queryClient.invalidateQueries({ queryKey: ["net-worth"] });
+      router.push("/");
+    },
+    onError: (err: any) => {
+      const detail = err?.response?.data?.detail || "Couldn't start replay — please try again.";
+      usePopupStore.getState().showPopup(String(detail), "Oops!", "error");
+    },
+  });
+
   const isLoading = isCharLoading || isEventsLoading;
 
   // If character is somehow still alive, kick back to home
@@ -32,22 +100,33 @@ export default function DeathPage() {
 
 
 
+  if (isCharError) {
+    return (
+      <div
+        className="flex h-dvh items-center justify-center"
+        style={{ background: "radial-gradient(ellipse at 50% 0%, #0a1628 0%, #060c14 55%, #000 100%)" }}
+      >
+        <ErrorState message="Couldn't load the memorial record." onRetry={() => refetchChar()} />
+      </div>
+    );
+  }
+
   if (isLoading || !character) {
     return (
       <div
         className="flex h-dvh items-center justify-center"
         style={{ background: "radial-gradient(ellipse at 50% 0%, #0a1628 0%, #060c14 55%, #000 100%)" }}
       >
-        <h1 className="animate-pulse text-xl font-black text-white/40">Loading...</h1>
+        <h1 className="animate-pulse text-xl font-black text-white/70">Loading...</h1>
       </div>
     );
   }
 
-  // Eulogy = the longest final event text (AI-generated)
-  const eulogy = [...events]
-    .reverse()
-    .find((e) => e.text.length > 120)?.text
-    ?? "They lived. They died. The world moved on.";
+  // Eulogy = dedicated game_state.flags.eulogy first, falling back to last long event
+  const storedEulogy = (character as any)?.game_state?.flags?.eulogy as string | undefined;
+  const eulogy = storedEulogy
+    || [...events].reverse().find((e) => e.text.length > 120)?.text
+    || "They lived. They died. The world moved on.";
 
   const name = `${character.first_name} ${character.last_name}`;
   const age = character.age;
@@ -93,7 +172,31 @@ export default function DeathPage() {
           <div className="stone-content">
             <p className="rip">R.I.P.</p>
             <h1 className="char-name">{name}</h1>
-            <p className="char-dates">Aged {age}</p>
+            <p className="char-dates">
+              Aged {age} · Gen {tombstone?.generation ?? character.game_state?.generation ?? 1}
+            </p>
+            {tombstone?.badge && (
+              <div
+                style={{
+                  display: "inline-flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: "2px",
+                  margin: "0.35rem auto 0.65rem",
+                  padding: "0.45rem 0.9rem",
+                  borderRadius: "14px",
+                  background: "rgba(255,215,128,0.10)",
+                  border: "1px solid rgba(255,215,128,0.28)",
+                }}
+              >
+                <span style={{ fontSize: "0.85rem", fontWeight: 800, color: "#f6ead4" }}>
+                  {tombstone.badge.emoji} {tombstone.badge.label}
+                </span>
+                <span style={{ fontSize: "0.7rem", fontStyle: "italic", color: "rgba(246,234,212,0.68)" }}>
+                  &ldquo;{tombstone.badge.quip}&rdquo;
+                </span>
+              </div>
+            )}
             <div className="divider" />
             <div className="eulogy-well">
               <p className="eulogy">{eulogy}</p>
@@ -113,6 +216,53 @@ export default function DeathPage() {
       {/* ── CTA ── */}
       <div className="cta-wrap">
         <p className="cta-line">Another soul, another story.</p>
+        {activeHeir && (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
+            {livingChildren.length > 1 && (
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "0.4rem" }}>
+                {livingChildren.map((kid) => (
+                  <button
+                    key={kid.id}
+                    type="button"
+                    onClick={() => setSelectedChildId(kid.id)}
+                    style={{
+                      padding: "0.25rem 0.7rem",
+                      borderRadius: "999px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      border: kid.id === activeHeir.id ? "1px solid #f6ead4" : "1px solid rgba(255,255,255,0.2)",
+                      background: kid.id === activeHeir.id ? "rgba(246,234,212,0.18)" : "rgba(255,255,255,0.06)",
+                      color: "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {kid.first_name} ({kid.age})
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              id="continue-as-child-btn"
+              disabled={continueMutation.isPending}
+              onClick={() => continueMutation.mutate(activeHeir.id)}
+              className="cta-btn"
+              style={{ background: "linear-gradient(135deg, #92400e 0%, #d97706 100%)" }}
+            >
+              {continueMutation.isPending
+                ? "Passing the torch..."
+                : `👑 Continue as ${activeHeir.first_name} (Gen ${(tombstone?.generation ?? 1) + 1})`}
+            </button>
+          </div>
+        )}
+        <button
+          id="replay-same-life-btn"
+          disabled={replaySameLifeMutation.isPending}
+          onClick={() => replaySameLifeMutation.mutate()}
+          className="cta-btn"
+          style={{ background: "linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)" }}
+        >
+          {replaySameLifeMutation.isPending ? "Rewinding..." : "🔁 Play Again as Same Life"}
+        </button>
         <button
           id="start-new-life-btn"
           onClick={() => router.push("/new-life")}
@@ -302,7 +452,7 @@ export default function DeathPage() {
         .eulogy-well::-webkit-scrollbar { display: none; }
 
         .eulogy {
-          font-family: 'Cormorant Garamond', serif;
+          font-family: Georgia, Cambria, "Times New Roman", serif;
           font-style: italic;
           font-size: clamp(0.95rem, 3vw, 1.0rem);
           color: rgba(255,255,255,0.45);

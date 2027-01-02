@@ -1,0 +1,19 @@
+{
+  "school_dropout": "School_Dropout",
+  "tuition": "Tuition",
+  "monitor": "Monitor",
+  "coaching": "Coaching",
+  "club_prefix": "Club_",
+  "current_cohort": "Current_Cohort",
+  "topper": "Topper",
+  "sportsperson": "Sportsperson",
+  "premier_graduate": "Premier Graduate",
+  "mid_tier_graduate": "Mid-Tier Graduate",
+  "result_pending": "Result_Pending",
+  "drop_year": "Drop_Year",
+  "detained_prefix": "Detained_",
+  "expelled": "Expelled",
+  "offer_elite": "Offer_Elite",
+  "offer_it_grind": "Offer_IT_Grind",
+  "offer_govt_prep": "Offer_Govt_Prep"
+}

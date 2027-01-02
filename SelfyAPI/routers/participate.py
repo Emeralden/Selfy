@@ -3,39 +3,39 @@
 from fastapi import BackgroundTasks
 import selfy_engine
 
-from SelfyAPI.dependencies import AliveOwnedCharDep, OwnedCharDep, SessionDep
+from SelfyAPI.dependencies import OwnedCharDep, SessionDep, UnblockedFreeOwnedCharDep
 from SelfyAPI.routers.actions import make_action_router
-from SelfyAPI.services.engine_bridge import apply_outcome, build_context
+from SelfyAPI.services.engine_bridge import build_context, commit_engine_result
 
 router = make_action_router("participate", "participate")
 
 
 @router.get("/{char_id}/clubs")
-async def list_clubs(char: OwnedCharDep, session: SessionDep):
+def list_clubs(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.list_clubs(build_context(char, session))
 
 
 @router.get("/{char_id}/club")
-async def get_club(char: OwnedCharDep, session: SessionDep):
+def get_club(char: OwnedCharDep, session: SessionDep):
     return selfy_engine.get_active_club(build_context(char, session))
 
 
 @router.post("/{char_id}/club/join")
 async def join_club(
     club: str,
-    char: AliveOwnedCharDep,
+    char: UnblockedFreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
-    outcome = selfy_engine.join_club(build_context(char, session), club)
-    return await apply_outcome(outcome, char, session, bg_tasks)
+    result = selfy_engine.join_club(build_context(char, session), club)
+    return await commit_engine_result(result, char, session, bg_tasks)
 
 
 @router.delete("/{char_id}/club/leave")
 async def leave_club(
-    char: AliveOwnedCharDep,
+    char: UnblockedFreeOwnedCharDep,
     session: SessionDep,
     bg_tasks: BackgroundTasks,
 ):
-    outcome = selfy_engine.leave_club(build_context(char, session))
-    return await apply_outcome(outcome, char, session, bg_tasks)
+    result = selfy_engine.leave_club(build_context(char, session))
+    return await commit_engine_result(result, char, session, bg_tasks)
